@@ -23,8 +23,18 @@ case "$1" in
             #   vpinos-nvidia-no-autoload.conf  `blacklist nvidia` -- the
             #     driver is opt-in per cabinet (Setup > GPU Driver);
             #     vpinos-gpu-driver.sh loads it by name when chosen.
-            #   nvidia-wayland.conf  `options nvidia-drm modeset=1 fbdev=0` --
-            #     Hyprland needs DRM KMS from the NVIDIA driver.
+            #   nvidia-wayland.conf  `options nvidia-drm modeset=1 fbdev=1` --
+            #     Hyprland needs DRM KMS from the NVIDIA driver. fbdev=1
+            #     keeps the screens lit through each launch and exit
+            #     (platform 1.0.6). It must be here, not only on
+            #     vpinos-gpu-driver.sh's modprobe line: when nvidia-drm is
+            #     already loaded at boot (e.g. from the initramfs), the
+            #     script skips its modprobe and this value is the one in
+            #     effect. Confirmed on an RTX 3080: core 1.1.34 with
+            #     fbdev=0 here ran fbdev=N, with flip timeouts on every
+            #     screen at each launch; fbdev=1 here fixed it. The
+            #     script still passes fbdev=0 after a live nouveau ->
+            #     nvidia switch, which overrides this file.
             for f in vpinos-nvidia-no-autoload.conf nvidia-wayland.conf; do
                 if ! cmp -s "$SHARE/modprobe/$f" "/etc/modprobe.d/$f"; then
                     install -m 0644 "$SHARE/modprobe/$f" "/etc/modprobe.d/$f"
