@@ -45,12 +45,44 @@ unbind_fbcon() {
     return 0
 }
 
+# Prints the nvidia-drm fbdev value for the module load about to happen.
+# Call it before nouveau is removed.
+#
+# 1 normally. nvidia-drm's fbdev emulation keeps a framebuffer on every
+# screen whenever no compositor holds the display, so the screens stay
+# lit, at the same mode, while kmscon hands over to Hyprland and back.
+# Without it nvidia-drm turns the outputs off at each handover: every
+# launch and every exit sent each monitor to "no signal" and made it
+# relock, several times (one hotplug event per relock), which also
+# made launches slow. Confirmed on a GTX 1650 with 615.71.09 and an LG
+# 4K + a 1080p screen: fbdev=0 had both CRTCs off when Hyprland started
+# and 3-4 hotplug events per launch; fbdev=1 kept both CRTCs and had
+# none. fbdev=1 is also the driver's own default since 570, and what
+# every cabinet ran until core 1.1.26.
+#
+# 0 when nouveau is loaded, i.e. a live nouveau -> nvidia switch
+# (Setup > GPU Driver, vpinos-console-restart.sh). There the fbdev
+# console takeover hangs modprobe forever inside nvkms ("Idling display
+# engine timed out", nvidia_drm stuck in "Loading", only a power cycle
+# recovers). Confirmed on a GTX 1080 with 580.196.07: fbdev=1 hung
+# twice, fbdev=0 switched nouveau -> nvidia -> nouveau cleanly. That
+# session runs without the framebuffer until the next boot, where
+# nouveau isn't loaded (NVIDIA's nvidia.conf blacklists it, and default
+# mode is the only one that loads it) and fbdev=1 applies.
+nvidia_fbdev() {
+    if lsmod | grep -q '^nouveau '; then
+        echo 0
+    else
+        echo 1
+    fi
+}
+
 # Removes the firmware's boot framebuffer (efifb "EFI VGA", vesafb, or
 # simple-framebuffer) once nvidia-drm drives the card. A DRM driver
 # normally removes it as it loads (nouveau and amdgpu do), but
-# nvidia-drm only does so when its own fbdev emulation is on, and we
-# load it with fbdev=0 (see the nvidia branch). With fbdev=0 the
-# firmware framebuffer stayed behind, and kmscon picked it up as an
+# nvidia-drm only does so when its own fbdev emulation is on, and it
+# is loaded with fbdev=0 right after a nouveau -> nvidia switch (see
+# nvidia_fbdev). With fbdev=0 the firmware framebuffer stayed behind, and kmscon picked it up as an
 # extra screen when it took the display back from Hyprland ("Display
 # [fbdev] ... EFI VGA" in its journal). In clone mode the text grid is
 # sized to the smallest screen, so the menu dropped to the firmware's
@@ -61,6 +93,9 @@ unbind_fbcon() {
 # device left. Side effect: no fbcon in nvidia modes (tty2+, and the
 # getty@tty1 fallback if kmscon fails, have nothing to draw on), the
 # same as having no framebuffer console at all.
+# With fbdev=1 nvidia-drm removes it itself, and this finds nothing.
+# The side effect above applies to fbdev=0 only: with fbdev=1 fbcon
+# binds to nvidia-drm's own framebuffer and tty2+ work.
 remove_firmware_fb() {
     lsmod | grep -q '^nvidia_drm ' || return 0
     for drv in efi-framebuffer vesa-framebuffer simple-framebuffer; do
@@ -260,6 +295,8 @@ case "$mode" in
         # before nvidia.ko can claim the device. unbind_fbcon first --
         # see its own comment above; without it this modprobe silently
         # fails every time and nvidia never actually gets the GPU.
+        # nvidia_fbdev before that, while nouveau is still loaded.
+        fbdev=$(nvidia_fbdev)
         unbind_fbcon
         modprobe -r nouveau 2>/dev/null || true
         # Coming from nvidia-legacy: its 580 modules have to go first.
@@ -275,6 +312,12 @@ case "$mode" in
         # dependency anyway; it's still loaded explicitly just above so
         # the log line above can distinguish "no NVIDIA hardware at all"
         # from a problem specific to the DRM layer.
+        #
+        # History, superseded by nvidia_fbdev() (core 1.1.34): fbdev=1 is
+        # back as the normal value. The garbling and rmmod hang below were
+        # seen before unbind_fbcon ran ahead of every module removal, on
+        # an older driver; 570+ has defaulted to fbdev=1 since, and
+        # cabinets ran it without either problem until core 1.1.26.
         #
         # fbdev=1 -- REMOVED, real regression, confirmed directly on
         # real hardware (a GTX 1650). Originally added for a real report
@@ -298,19 +341,10 @@ case "$mode" in
         # behavior. `modeset=1` alone is NVIDIA's own well-documented,
         # non-experimental requirement and is unaffected by any of this.
         #
-        # fbdev=0 explicitly: since driver 570 nvidia-drm defaults to
-        # fbdev=1, so leaving it out no longer means "off". When nouveau
-        # drove the display before this switch (default mode loads it,
-        # see below), the fbdev console takeover hangs modprobe forever
-        # inside nvkms ("Idling display engine timed out", nvidia_drm
-        # stuck in "Loading", only a power cycle recovers). Confirmed on
-        # a GTX 1080 with 580.196.07: fbdev=Y hung twice, fbdev=0
-        # switched nouveau -> nvidia -> nouveau cleanly via
-        # vpinos-console-restart.sh. kmscon drives DRM directly, so the
-        # console doesn't need nvidia's fbdev. Same for nvidia-legacy
-        # below (580 has the same default).
-        modprobe nvidia-drm modeset=1 fbdev=0 2>/dev/null \
-            || echo "$(date -Is): vpinos-gpu-driver: modprobe nvidia-drm modeset=1 fbdev=0 failed" >>/var/log/vpinos-menu.log
+        # fbdev: see nvidia_fbdev() above -- 1 normally, 0 only when
+        # nouveau drove the display just before this switch.
+        modprobe nvidia-drm modeset=1 fbdev="$fbdev" 2>/dev/null \
+            || echo "$(date -Is): vpinos-gpu-driver: modprobe nvidia-drm modeset=1 fbdev=$fbdev failed" >>/var/log/vpinos-menu.log
         if lsmod | grep -q '^nvidia '; then
             mkdir -p "${LOADED%/*}"
             echo nvidia > "$LOADED"
@@ -322,11 +356,12 @@ case "$mode" in
         # Same sequence as nvidia above (see its comments: unbind_fbcon
         # first or nouveau never lets go), with the 580 modules insmod'ed
         # by path. Options go on the insmod line: modprobe.d's
-        # `nvidia-drm modeset=1 fbdev=0` (nvidia-wayland.conf) doesn't apply
-        # to insmod; fbdev=0: see the nvidia branch.
+        # `nvidia-drm modeset=1 fbdev=1` (nvidia-wayland.conf) doesn't apply
+        # to insmod; fbdev: see nvidia_fbdev() above.
         # NVreg_EnableGpuFirmware=0: Pascal and older have no GSP,
         # and the 580 GSP firmware isn't shipped (no room in the ISO); on
         # Turing and newer the closed module runs without it too.
+        fbdev=$(nvidia_fbdev)
         unbind_fbcon
         modprobe -r nouveau 2>/dev/null || true
         lsmod | grep -q '^nvidia ' && unload_nvidia
@@ -335,7 +370,7 @@ case "$mode" in
             mkdir -p "${LOADED%/*}"
             echo nvidia-legacy > "$LOADED"
             legacy_insmod nvidia-modeset
-            legacy_insmod nvidia-drm modeset=1 fbdev=0
+            legacy_insmod nvidia-drm modeset=1 fbdev="$fbdev"
             # /dev/nvidiactl, /dev/nvidia0, /dev/nvidia-modeset. The
             # libraries would ask nvidia-modprobe (setuid, version-
             # independent, from the current driver) themselves; doing it

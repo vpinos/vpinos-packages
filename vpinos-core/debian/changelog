@@ -1,3 +1,17 @@
+vpinos-core (1.1.34) trixie; urgency=medium
+
+  * With the NVIDIA proprietary or NVIDIA legacy driver, the screens no
+    longer lose signal every time a program starts or exits, and
+    programs start faster again. Since 1.1.26 the NVIDIA driver turned
+    the screens off while the menu handed them over, so each one went
+    to "no signal" and took a few seconds to come back. The driver now
+    keeps them lit at the same resolution, as it did before 1.1.26. The
+    other text consoles (Ctrl+Alt+F2 and up) work again with these
+    drivers. Right after switching from the Default driver, the old
+    behaviour stays until the next restart.
+
+ -- Superhac <superhac007@gmail.com>  Mon, 30 Nov 2026 08:40:00 -0600
+
 vpinos-core (1.1.33) trixie; urgency=medium
 
   * Install VPinOS asks which screen to open the installer on when more
