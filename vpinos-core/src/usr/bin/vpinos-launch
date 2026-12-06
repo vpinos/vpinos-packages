@@ -597,6 +597,21 @@ if [ -n "$intel_card" ] && [ -n "$other_card" ]; then
     esac
 fi
 
+# VPX Addon Plugins (notes/vpx-plugins.md): before VPX can start --
+# directly, or from VPinFE -- bring the plugin copies in VPX's own folder
+# in line with the installed vpx-plugin-* packages. That's how Update
+# VPinOS's new plugin versions, and a new VPX minor version's new folder,
+# get their plugins. As the user only (the copies must be theirs), and
+# never fatal: a failed sync only means the previous copies stay.
+case "$client_name" in
+    vpinball | vpinfe)
+        if [ "$(id -u)" != 0 ]; then
+            /usr/libexec/vpinos/vpinos-vpx-plugins sync >/dev/null 2>&1 \
+                || echo "$(date -Is): vpinos-launch: vpinos-vpx-plugins sync failed (see /var/log/vpinos-menu.log)" >>"$log_file"
+        fi
+        ;;
+esac
+
 # NVIDIA legacy: where the 580 libraries are, for the client AND the
 # compositor -- so set before launch_client forks, unlike the
 # compositor-only NVIDIA env further down. The legacy driver lives beside

@@ -322,6 +322,102 @@ action_vpinfe_beta() {
     pause
 }
 
+# Setup > VPX Addon Plugins: install or remove an optional VPX plugin
+# (notes/vpx-plugins.md). apt runs as root through
+# vpinos-vpx-plugin-setup.sh, straight in this tty so its output stays
+# visible; copying the plugin into the VPX folder and the VPinballX.ini
+# edits run as the user through vpinos-vpx-plugins. Install is the only
+# thing that adds the plugin's default settings and sets Enable = 1:
+# Update VPinOS upgrades the package, and the next launch only refreshes
+# the copy (vpinos-launch runs vpinos-vpx-plugins sync).
+#
+#   vpx-plugin install|remove <id>     (<id>: /usr/share/vpinos/vpx-plugins/<id>.conf)
+action_vpx_plugin() {
+    op=$1
+    id=$2
+    conf=/usr/share/vpinos/vpx-plugins/$id.conf
+    case "$id" in
+        "" | *[!a-z0-9-]*) echo "usage: vpx-plugin install|remove <id>" >&2; return 2 ;;
+    esac
+    if [ ! -f "$conf" ]; then
+        echo "No VPX plugin '$id'."
+        pause
+        return
+    fi
+    NAME="" SIZE="" NOTE="" SHOW_SERIAL_PORTS=""
+    . "$conf"
+    plugins=/usr/libexec/vpinos/vpinos-vpx-plugins
+    case "$op" in
+        install)
+            log "selected setup/vpx-plugins/$id install"
+            state=$("$plugins" state "$id")
+            if [ "$state" != "not installed" ]; then
+                echo "$NAME: $state."
+                pause
+                return
+            fi
+            echo "$NAME"
+            echo
+            echo "Installs the plugin (${SIZE:-small} download, needs internet) and turns it on"
+            echo "in VPinballX.ini. Update VPinOS keeps it up to date."
+            if ! is_installed; then
+                echo "Live USB: it will be lost on reboot."
+            fi
+            echo
+            printf "Install it now? [y/N]: "
+            ;;
+        remove)
+            log "selected setup/vpx-plugins/$id remove"
+            echo "$NAME"
+            echo
+            echo "Removes the plugin and turns it off in VPinballX.ini. Its settings"
+            echo "stay there, for the next time it's installed."
+            echo
+            printf "Remove it? [y/N]: "
+            ;;
+        *) echo "usage: vpx-plugin install|remove <id>" >&2; return 2 ;;
+    esac
+    read -r confirm
+    case "$confirm" in
+        y|Y) ;;
+        *) log "vpx-plugin $op $id cancelled"; return ;;
+    esac
+    sudo /usr/libexec/vpinos/vpinos-vpx-plugin-setup.sh "$op" "$id"
+    rc=$?
+    log "vpinos-vpx-plugin-setup.sh $op $id exited $rc"
+    if [ "$rc" != 0 ]; then
+        pause
+        return
+    fi
+    if ! "$plugins" sync; then
+        echo "Couldn't update the plugins in Visual Pinball's folder (see /var/log/vpinos-menu.log)."
+    fi
+    if [ "$op" = install ]; then
+        if "$plugins" activate "$id"; then
+            echo
+            echo "$NAME installed and turned on."
+        else
+            echo "$NAME installed, but turning it on in VPinballX.ini failed (see /var/log/vpinos-menu.log)."
+        fi
+        [ -n "$NOTE" ] && { echo; echo "$NOTE" | fold -s -w 76; }
+        if [ -n "$SHOW_SERIAL_PORTS" ]; then
+            echo
+            ports=$(ls /dev/serial/by-id/ 2>/dev/null)
+            if [ -n "$ports" ]; then
+                echo "Serial devices found:"
+                echo "$ports" | sed 's|^|  /dev/serial/by-id/|'
+            else
+                echo "No serial devices found right now (/dev/serial/by-id/ is empty)."
+            fi
+        fi
+    else
+        "$plugins" deactivate "$id"
+        echo "$NAME removed."
+    fi
+    echo
+    pause
+}
+
 # Rotates the text console for a portrait-mounted Table screen (fbcon's
 # numbering: 0 normal, 3 90 Left, 1 90 Right). Separate from
 # vpinos-config's Table Screen Rotation, which only rotates what

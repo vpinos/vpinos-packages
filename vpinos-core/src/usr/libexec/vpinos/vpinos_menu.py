@@ -224,6 +224,28 @@ def dof_test_table_state() -> str:
     return "not installed"
 
 
+VPX_PLUGINS = "/usr/libexec/vpinos/vpinos-vpx-plugins"
+VPX_PLUGIN_CATALOG = "/usr/share/vpinos/vpx-plugins"
+
+
+def vpx_plugins() -> list[dict[str, str]]:
+    """Setup > VPX Addon Plugins' catalog (notes/vpx-plugins.md): one
+    KEY="value" file per plugin, the same files the shell side sources.
+    "id" is the file name, which the actions take. Sorted by NAME."""
+    found = []
+    for path in glob.glob(os.path.join(VPX_PLUGIN_CATALOG, "*.conf")):
+        fields = dict(re.findall(r'^([A-Z_]+)="([^"]*)"', read(path), re.M))
+        fields["id"] = os.path.basename(path)[:-len(".conf")]
+        if fields.get("ID") and fields.get("NAME") and fields.get("PACKAGE"):
+            found.append(fields)
+    return sorted(found, key=lambda p: p["NAME"].lower())
+
+
+def vpx_plugin_state(plugin_id: str) -> str:
+    """installed, not installed, or e.g. "amd64 only"."""
+    return output(VPX_PLUGINS, "state", plugin_id) or "unknown"
+
+
 def version() -> str:
     """vpinos-core's version is the VPinOS version (it moves with every
     update); os-release's VERSION_ID only names the ISO the system was
@@ -359,7 +381,9 @@ class MenuScreen(Screen):
                 menu.add_option(Option(self.prompt(item), id=item.key))
         info = self.info()
         info_widget = self.query_one("#info", Static)
-        info_widget.update(info)
+        # Plain text, not markup: plugin catalog text has "[Plugin.QR]"
+        # in it, which Textual would try to read as a style.
+        info_widget.update(Text(info))
         info_widget.display = bool(info)
         options = [i for i in self.current if i is not SEPARATOR]
         if options:
@@ -387,7 +411,7 @@ class MenuScreen(Screen):
     @on(OptionList.OptionHighlighted)
     def show_help(self, event: OptionList.OptionHighlighted) -> None:
         item = self.item_for(event.option_id or "")
-        self.query_one("#help", Static).update(item.help if item else "")
+        self.query_one("#help", Static).update(Text(item.help if item else ""))
 
     @on(OptionList.OptionSelected)
     def select(self, event: OptionList.OptionSelected) -> None:
@@ -631,9 +655,11 @@ class SetupScreen(MenuScreen):
                  help="Map your buttons and controller in VPinFE."),
             Item("7", "VPinFE 3.0 Beta", self.open(VpinfeBetaScreen), value=vpinfe_beta_state(),
                  help="Try the VPinFE 3.0 beta, or go back to VPinFE 2.x."),
+            Item("8", "VPX Addon Plugins", self.open(VpxPluginsScreen),
+                 help="Optional Visual Pinball plugins, such as the QR scanner plugin."),
         ]
         if settings_kept():
-            items.append(Item("8", "Boot on startup", self.open(BootModeScreen), value=boot_mode(),
+            items.append(Item("9", "Boot on startup", self.open(BootModeScreen), value=boot_mode(),
                               help="What starts when the cabinet is switched on."))
         return items + [SEPARATOR, self.back_item()]
 
@@ -763,6 +789,63 @@ class VpinfeBetaScreen(MenuScreen):
             SEPARATOR,
             self.back_item(),
         ]
+
+
+class VpxPluginsScreen(MenuScreen):
+    """The plugins Setup > VPX Addon Plugins offers, one row each, from
+    the catalog (vpx_plugins)."""
+
+    title_text = "VPX Addon Plugins"
+
+    def info(self) -> str:
+        return "" if vpx_plugins() else "No plugins available."
+
+    def items(self) -> list[Optional[Item]]:
+        items: list[Optional[Item]] = []
+        for n, plugin in enumerate(vpx_plugins()[:9], 1):
+            items.append(Item(str(n), plugin["NAME"], self.plugin_screen(plugin),
+                              value=vpx_plugin_state(plugin["id"]), help=plugin.get("HELP", "")))
+        return items + [SEPARATOR, self.back_item()]
+
+    def plugin_screen(self, plugin: dict[str, str]) -> Callable[[], None]:
+        return lambda: self.app.push_screen(VpxPluginScreen(self.path, plugin))
+
+
+class VpxPluginScreen(MenuScreen):
+    """One plugin: what it is, and Install or Remove, each run in the
+    terminal (action vpx-plugin, which asks first). Updates come with
+    Update VPinOS, so there's no item for them."""
+
+    def __init__(self, path: tuple[str, ...], plugin: dict[str, str]) -> None:
+        self.title_text = plugin["NAME"]
+        self.plugin = plugin
+        super().__init__(path)
+
+    def info(self) -> str:
+        lines = [self.plugin.get("INFO", "")]
+        state = vpx_plugin_state(self.plugin["id"])
+        if state == "installed":
+            ver = output("dpkg-query", "-W", "-f=${Version}", self.plugin["PACKAGE"])
+            lines.append(f"Installed: {ver}")
+        else:
+            lines.append(state[:1].upper() + state[1:] + ".")
+            if state == "not installed" and not is_installed():
+                lines.append("Live USB: an install is lost on reboot.")
+        if self.plugin.get("LINK"):
+            lines.append(self.plugin["LINK"])
+        return "\n".join(line for line in lines if line)
+
+    def items(self) -> list[Optional[Item]]:
+        state = vpx_plugin_state(self.plugin["id"])
+        size = self.plugin.get("SIZE", "")
+        items: list[Optional[Item]] = []
+        if state == "installed":
+            items.append(Item("1", "Remove", self.terminal("vpx-plugin", "remove", self.plugin["id"]),
+                              help="Remove the plugin and turn it off; its settings are kept."))
+        elif state == "not installed":
+            items.append(Item("1", "Install", self.terminal("vpx-plugin", "install", self.plugin["id"]),
+                              help=f"Install it ({size + ', ' if size else ''}needs internet) and turn it on in VPinballX.ini."))
+        return items + [SEPARATOR, Item("q", "Back", self.action_back, help="Back to VPX Addon Plugins.")]
 
 
 class SshPasswordAuthScreen(ChoiceScreen):

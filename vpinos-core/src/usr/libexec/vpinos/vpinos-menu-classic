@@ -222,10 +222,11 @@ setup_submenu() {
         echo "5) VPXConfig (Advanced VPinball Configuration)"
         echo "6) VPinFE Map Controls"
         echo "7) VPinFE 3.0 Beta: $(vpinfe_beta_state)"
+        echo "8) VPX Addon Plugins"
         if settings_kept; then
             bcur=$(cat /etc/vpinos/boot-mode 2>/dev/null)
             [ -z "$bcur" ] && bcur=menu
-            echo "8) Boot on startup: $bcur"
+            echo "9) Boot on startup: $bcur"
         fi
         echo "q) Back"
         echo "=============================="
@@ -238,7 +239,8 @@ setup_submenu() {
             5) action_vpxconfig ;;
             6) action_vpinfe_map_controls ;;
             7) vpinfe_beta_submenu ;;
-            8) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
+            8) vpx_plugins_submenu ;;
+            9) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -261,6 +263,81 @@ vpinfe_beta_submenu() {
         case "$choice" in
             1) clear; action_vpinfe_beta join; return ;;
             2) clear; action_vpinfe_beta leave; return ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+# Setup > VPX Addon Plugins: one numbered row per catalog entry
+# (vpinos-vpx-plugins list), then vpx_plugin_submenu for the one picked.
+vpx_plugins_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "      VPX Addon Plugins"
+        echo "=============================="
+        set --
+        n=0
+        for id in $(/usr/libexec/vpinos/vpinos-vpx-plugins list 2>/dev/null); do
+            n=$((n + 1))
+            [ "$n" -le 9 ] || break
+            set -- "$@" "$id"
+            echo "$n) $(vpx_plugin_field "$id" NAME): $(/usr/libexec/vpinos/vpinos-vpx-plugins state "$id")"
+        done
+        [ "$n" = 0 ] && echo "No plugins available."
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            q|Q) return ;;
+            [1-9])
+                if [ "$choice" -le $# ]; then
+                    eval "vpx_plugin_submenu \"\${$choice}\""
+                else
+                    invalid
+                fi
+                ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+# vpx_plugin_field <id> <KEY>: one value from the plugin's catalog entry.
+vpx_plugin_field() {
+    (. "/usr/share/vpinos/vpx-plugins/$1.conf" 2>/dev/null; eval "printf '%s' \"\$$2\"")
+}
+
+vpx_plugin_submenu() {
+    while true; do
+        state=$(/usr/libexec/vpinos/vpinos-vpx-plugins state "$1")
+        clear
+        print_logo
+        echo "  $(vpx_plugin_field "$1" NAME)"
+        echo "=============================="
+        vpx_plugin_field "$1" INFO | fold -s -w 70
+        echo
+        if [ "$state" = installed ]; then
+            echo "Installed: $(dpkg-query -W -f='${Version}' "$(vpx_plugin_field "$1" PACKAGE)" 2>/dev/null)"
+        else
+            echo "Currently: $state"
+        fi
+        echo
+        case "$state" in
+            installed) echo "1) Remove" ;;
+            "not installed") echo "1) Install" ;;
+        esac
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1)
+                case "$state" in
+                    installed) clear; action_vpx_plugin remove "$1"; return ;;
+                    "not installed") clear; action_vpx_plugin install "$1"; return ;;
+                    *) invalid ;;
+                esac
+                ;;
             q|Q) return ;;
             *) invalid ;;
         esac

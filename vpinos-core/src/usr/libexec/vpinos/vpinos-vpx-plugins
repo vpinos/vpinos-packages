@@ -1,0 +1,220 @@
+#!/bin/sh
+# The user side of Setup > VPX Addon Plugins: puts installed plugin
+# packages where VPX loads them, and turns them on or off in
+# VPinballX.ini. Runs as the user (never root, or the copies would belong
+# to root); the apt side is vpinos-vpx-plugin-setup.sh. Design:
+# notes/vpx-plugins.md.
+#
+#   list               catalog ids, sorted by menu name
+#   state <id>         installed | not installed | <archs> only
+#   sync               copy/refresh/remove the plugin copies in the VPX folder
+#   activate <id>      [Plugin.<ID>]: add the default keys that are missing, Enable = 1
+#   deactivate <id>    [Plugin.<ID>]: Enable = 0, other keys kept
+#
+# A vpx-plugin-<id> package installs the plugin under
+# /usr/lib/vpinos/vpx-plugins/<ID>/ (plugin/, and maybe scripts/). sync
+# copies plugin/ to <prefdir>/plugins/<ID>/ and scripts/ into
+# <prefdir>/scripts/, whenever the package version differs from the one
+# the copy was made from (the .vpinos-plugin stamp). The copies are
+# VPinOS's: every update replaces them. vpinos-launch runs sync before it
+# starts vpinball or vpinfe, so Update VPinOS and a new VPX minor version
+# (a new prefdir) are covered without anything running as root.
+#
+# VPinballX.ini is the user's: only activate and deactivate (menu Install
+# and Remove) write to it, never sync or a package upgrade.
+#
+# Never creates the prefdir itself (see vpinos-vpx-prefdir): if VPX hasn't
+# made it yet, VPinballX_BGFX -h does, as in vpinos-vr.sh.
+
+CATALOG=/usr/share/vpinos/vpx-plugins
+LIBDIR=/usr/lib/vpinos/vpx-plugins
+VPX_BINARY=/opt/vpinball/VPinballX_BGFX
+
+log() {
+    echo "$(date -Is): vpinos-vpx-plugins: $*" >>/var/log/vpinos-menu.log
+}
+
+# load <id>: reads the catalog entry into ID, NAME, PACKAGE, ARCHS, ...
+load() {
+    case "$1" in
+        "" | *[!a-z0-9-]*) echo "vpinos-vpx-plugins: bad plugin id '$1'" >&2; return 1 ;;
+    esac
+    [ -f "$CATALOG/$1.conf" ] || { echo "vpinos-vpx-plugins: no plugin '$1'" >&2; return 1; }
+    ID="" NAME="" PACKAGE="" ARCHS=""
+    . "$CATALOG/$1.conf"
+    [ -n "$ID" ] && [ -n "$PACKAGE" ]
+}
+
+ids() {
+    for conf in "$CATALOG"/*.conf; do
+        [ -f "$conf" ] || continue
+        id=${conf##*/}
+        echo "${id%.conf}"
+    done
+}
+
+pkg_version() {
+    dpkg-query -W -f='${Status} ${Version}' "$1" 2>/dev/null \
+        | sed -n 's/^install ok installed //p'
+}
+
+# The VPX folder, made by VPX itself if it isn't there yet. Prints it, or
+# fails if it still doesn't exist.
+prefdir() {
+    dir=$(/usr/libexec/vpinos/vpinos-vpx-prefdir)
+    if [ ! -d "$dir" ]; then
+        log "no $dir yet, running VPinballX_BGFX -h so VPX creates it"
+        timeout 30 "$VPX_BINARY" -h >/dev/null 2>&1
+    fi
+    if [ ! -d "$dir" ]; then
+        log "VPinballX_BGFX -h didn't create $dir, plugins not synced"
+        return 1
+    fi
+    echo "$dir"
+}
+
+# drop_scripts <prefdir> <ID>: deletes the script files the last copy of
+# this plugin put in scripts/ (listed in scripts/.vpinos-<ID>.files).
+drop_scripts() {
+    list="$1/scripts/.vpinos-$2.files"
+    [ -f "$list" ] || return 0
+    while IFS= read -r f; do
+        case "$f" in
+            "" | /* | *..*) continue ;;
+        esac
+        rm -f "$1/scripts/$f"
+    done <"$list"
+    rm -f "$list"
+}
+
+# sync_one <prefdir> <id>
+sync_one() {
+    load "$2" || return 1
+    dest="$1/plugins/$ID"
+    stamp="$dest/.vpinos-plugin"
+    version=$(pkg_version "$PACKAGE")
+    if [ -n "$version" ] && [ -d "$LIBDIR/$ID/plugin" ]; then
+        [ "$(cat "$stamp" 2>/dev/null)" = "$version" ] && return 0
+        rm -rf "$dest"
+        drop_scripts "$1" "$ID"
+        mkdir -p "$1/plugins" || return 1
+        cp -R "$LIBDIR/$ID/plugin" "$dest" || { log "couldn't copy $ID to $dest"; return 1; }
+        if [ -d "$LIBDIR/$ID/scripts" ]; then
+            mkdir -p "$1/scripts" || return 1
+            (cd "$LIBDIR/$ID/scripts" && find . -type f | sed 's|^\./||') >"$1/scripts/.vpinos-$ID.files"
+            (cd "$LIBDIR/$ID/scripts" && cp -R . "$1/scripts/") || { log "couldn't copy $ID's scripts"; return 1; }
+        fi
+        # Last, so an interrupted copy is redone next time.
+        echo "$version" >"$stamp"
+        log "copied $ID $version to $dest"
+    elif [ -f "$stamp" ]; then
+        # Ours, and its package is gone. A folder without the stamp was
+        # put there by hand and is left alone.
+        rm -rf "$dest"
+        drop_scripts "$1" "$ID"
+        log "removed $dest ($PACKAGE not installed)"
+    fi
+}
+
+cmd_sync() {
+    dir=$(/usr/libexec/vpinos/vpinos-vpx-prefdir)
+    if [ ! -d "$dir" ]; then
+        # No VPX folder yet, so no copies to remove. Only worth having VPX
+        # create it if there's a plugin to put in it.
+        need=""
+        for id in $(ids); do
+            load "$id" 2>/dev/null && [ -n "$(pkg_version "$PACKAGE")" ] && need=1
+        done
+        [ -n "$need" ] || return 0
+    fi
+    dir=$(prefdir) || return 1
+    rc=0
+    for id in $(ids); do
+        sync_one "$dir" "$id" || rc=1
+    done
+    return $rc
+}
+
+cmd_state() {
+    load "$1" || return 1
+    case " $ARCHS " in
+        *" $(dpkg --print-architecture) "*) ;;
+        *) echo "$(echo $ARCHS | sed 's/ /, /g') only"; return 0 ;;
+    esac
+    if [ -n "$(pkg_version "$PACKAGE")" ]; then echo installed; else echo "not installed"; fi
+}
+
+cmd_list() {
+    for id in $(ids); do
+        load "$id" 2>/dev/null || continue
+        printf '%s\t%s\n' "$NAME" "$id"
+    done | sort -f | cut -f2
+}
+
+# ini_setup: VPX_INI for the current prefdir, making sure the file exists
+# (VPX writes a complete default VPinballX.ini the first time it runs).
+ini_setup() {
+    dir=$(prefdir) || return 1
+    VPX_INI="$dir/VPinballX.ini"
+    if [ ! -f "$VPX_INI" ]; then
+        log "no VPinballX.ini yet, generating defaults with -h"
+        timeout 30 "$VPX_BINARY" -h >/dev/null 2>&1
+    fi
+    if [ ! -f "$VPX_INI" ]; then
+        log "VPinballX_BGFX -h didn't create $VPX_INI, creating it"
+        : >"$VPX_INI" || return 1
+    fi
+    . /usr/libexec/vpinos/vpinos-ini.sh
+}
+
+cmd_activate() {
+    load "$1" || return 1
+    ini_setup || return 1
+    sec="Plugin.$ID"
+    ini_put "$sec" Enable 1 || return 1
+    added=""
+    if [ -f "$CATALOG/$1.ini" ]; then
+        # "key = value" lines; ; and # start comments.
+        while IFS= read -r line; do
+            case "$line" in
+                "" | \;* | \#*) continue ;;
+            esac
+            key=$(printf '%s' "${line%%=*}" | sed 's/^[ \t]*//; s/[ \t\r]*$//')
+            val=$(printf '%s' "${line#*=}" | sed 's/^[ \t]*//; s/[ \t\r]*$//')
+            [ -n "$key" ] && [ "$key" != "$line" ] || continue
+            [ "$(printf '%s' "$key" | tr 'A-Z' 'a-z')" = enable ] && continue
+            if ! ini_get "$sec" "$key" >/dev/null; then
+                ini_put "$sec" "$key" "$val" && added="$added $key"
+            fi
+        done <"$CATALOG/$1.ini"
+    fi
+    log "activated [$sec] in $VPX_INI: Enable = 1, added:${added:- nothing}"
+}
+
+cmd_deactivate() {
+    load "$1" || return 1
+    dir=$(/usr/libexec/vpinos/vpinos-vpx-prefdir)
+    VPX_INI="$dir/VPinballX.ini"
+    [ -f "$VPX_INI" ] || return 0
+    . /usr/libexec/vpinos/vpinos-ini.sh
+    sec="Plugin.$ID"
+    ini_get "$sec" Enable >/dev/null || return 0
+    ini_put "$sec" Enable 0 && log "deactivated [$sec] in $VPX_INI: Enable = 0"
+}
+
+if [ "$(id -u)" = 0 ]; then
+    echo "vpinos-vpx-plugins: run as the cabinet user, not root" >&2
+    exit 1
+fi
+
+case "$1" in
+    list) cmd_list ;;
+    state) cmd_state "$2" ;;
+    sync) cmd_sync ;;
+    activate) cmd_activate "$2" ;;
+    deactivate) cmd_deactivate "$2" ;;
+    *)
+        echo "usage: vpinos-vpx-plugins list|state <id>|sync|activate <id>|deactivate <id>" >&2
+        exit 1
+        ;;
+esac

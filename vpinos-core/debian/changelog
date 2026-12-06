@@ -1,3 +1,18 @@
+vpinos-core (1.1.36) trixie; urgency=medium
+
+  * New: Setup > VPX Addon Plugins installs optional Visual Pinball
+    plugins. The first one is the QR Plugin, which reads a serial
+    QR/barcode scanner during a game and passes each scan to the table
+    script and to other plugins. Install adds the plugin to Visual
+    Pinball's plugins folder and turns it on in VPinballX.ini with its
+    default settings; set the scanner's Port there afterwards. Update
+    VPinOS keeps installed plugins up to date and leaves their settings
+    alone. Remove takes a plugin out again and keeps its settings for
+    next time.
+  * Boot on startup moves to item 9 in Setup.
+
+ -- Superhac <superhac007@gmail.com>  Sun, 06 Dec 2026 07:18:41 -0600
+
 vpinos-core (1.1.35) trixie; urgency=medium
 
   * VPinOS now includes grim, wf-recorder and ffmpeg, for taking
