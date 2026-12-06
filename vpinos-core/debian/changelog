@@ -1,3 +1,15 @@
+vpinos-core (1.1.37) trixie; urgency=medium
+
+  * New in Setup > VPX Addon Plugins: VPMUnleashed (VPMU), which runs
+    Stern SPIKE 2, Chicago Gaming (Pulp Fiction and the Medieval
+    Madness, Attack From Mars, Monster Bash and Cactus Canyon remakes)
+    and FunHouse 2.0 tables in Visual Pinball. Classic games keep using
+    Visual Pinball's own PinMAME. No ROMs are included: build each set
+    with VPMU's ROM Builder and put it in ~/.pinmame/roms. Tables have
+    to be made for VPMU. amd64 only.
+
+ -- Superhac <superhac007@gmail.com>  Sun, 06 Dec 2026 14:43:00 -0600
+
 vpinos-core (1.1.36) trixie; urgency=medium
 
   * New: Setup > VPX Addon Plugins installs optional Visual Pinball
