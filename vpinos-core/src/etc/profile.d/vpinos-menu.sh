@@ -58,6 +58,10 @@ if [ -z "$SSH_CONNECTION" ] && [ -t 0 ]; then
         vpinfe)
             /usr/bin/vpinos-launch vpinfe /opt/vpinfe/vpinfe
             ;;
+        vpx-frontend)
+            /usr/libexec/vpinos/vpinos-vpx-frontend.sh
+            /usr/bin/vpinos-launch vpinball /opt/vpinball/VPinballX_BGFX
+            ;;
         menu | "")
             ;;
         *)

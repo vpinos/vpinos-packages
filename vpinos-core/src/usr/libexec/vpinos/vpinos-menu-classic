@@ -134,12 +134,14 @@ boot_mode_submenu() {
         echo
         echo "1) VPinOS menu (default)"
         echo "2) VPinFE"
+        echo "3) VPX Mini-Frontend"
         echo "q) Cancel, no change"
         echo "=============================="
         choose
         case "$choice" in
             1) action_set_boot_mode menu; after_set $?; return ;;
             2) action_set_boot_mode vpinfe; after_set $?; return ;;
+            3) action_set_boot_mode vpx-frontend; after_set $?; return ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -371,10 +373,32 @@ ssh_password_auth_submenu() {
     done
 }
 
+# The table browsers: VPinFE, and Visual Pinball's own mini-frontend.
+# Installed systems only, as main menu item 2; a live session reaches
+# VPinFE from Testing.
+frontends_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "          Frontends"
+        echo "=============================="
+        echo "1) VPinFE"
+        echo "2) VPX Mini-Frontend"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) action_vpinfe ;;
+            2) action_vpx_frontend ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
 # Things you run to try the cabinet out rather than configure it.
 # VPinFE itself lives here on a live session (there's nothing else to
-# reach it from), but is promoted to its own top-level option on an
-# installed system.
+# reach it from); an installed system has it under Frontends instead.
 testing_submenu() {
     while true; do
         clear
@@ -592,7 +616,7 @@ while true; do
     fi
     echo "1) Setup"
     if is_installed; then
-        echo "2) VPinFE"
+        echo "2) Frontends"
         echo "3) VR"
         echo "4) Update VPinOS"
         echo "5) Testing"
@@ -611,7 +635,7 @@ while true; do
 
     case "$choice" in
         1) setup_submenu ;;
-        2) if is_installed; then action_vpinfe; else testing_submenu; fi ;;
+        2) if is_installed; then frontends_submenu; else testing_submenu; fi ;;
         3) vr_submenu ;;
         4)
             if is_installed; then

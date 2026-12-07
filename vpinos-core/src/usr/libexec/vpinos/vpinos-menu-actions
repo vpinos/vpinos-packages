@@ -182,9 +182,22 @@ launch_example_table() {
 
 # --- Main --------------------------------------------------------------
 
+# --- Frontends ----------------------------------------------------------
+
 action_vpinfe() {
-    log "selected top/vpinfe"
+    log "selected frontends/vpinfe"
     launch vpinfe /opt/vpinfe/vpinfe
+}
+
+# Visual Pinball's own table browser: VPinballX_BGFX started with no
+# table opens it. vpinos-vpx-frontend.sh first makes sure VPinballX.ini's
+# [Frontend] TableFolders points somewhere (/home/vpinos/tables unless the
+# user set it). The same "vpinball" client as a table run: VPX itself is
+# what's on screen, and vpinos-launch syncs the VPX plugins first.
+action_vpx_frontend() {
+    log "selected frontends/vpx-mini-frontend"
+    /usr/libexec/vpinos/vpinos-vpx-frontend.sh
+    launch vpinball /opt/vpinball/VPinballX_BGFX
 }
 
 # Runs straight in this tty, like VR > Setup -- no Hyprland needed, and
@@ -523,7 +536,8 @@ action_set_boot_mode() {
     case "$1" in
         menu) msg="Will boot to the VPinOS menu on next startup." ;;
         vpinfe) msg="Will boot straight to VPinFE on next startup." ;;
-        *) echo "usage: set-boot-mode menu|vpinfe" >&2; return 2 ;;
+        vpx-frontend) msg="Will boot straight to the VPX Mini-Frontend on next startup." ;;
+        *) echo "usage: set-boot-mode menu|vpinfe|vpx-frontend" >&2; return 2 ;;
     esac
     echo "$1" > /etc/vpinos/boot-mode
     log "boot-mode set to $1"

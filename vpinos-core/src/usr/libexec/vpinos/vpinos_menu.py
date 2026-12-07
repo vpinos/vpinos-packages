@@ -571,7 +571,7 @@ class MainScreen(MenuScreen):
         ]
         if is_installed():
             items += [
-                Item("2", "VPinFE", self.terminal("vpinfe"), help="Start the VPinFE frontend."),
+                Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
                 Item("3", "VR", self.open(VrScreen), help="Play in a VR headset over WiVRn."),
                 Item("4", "Update VPinOS", self.terminal("update", restart=True),
                      help="Install the latest VPinOS updates (needs internet)."),
@@ -766,6 +766,7 @@ class BootModeScreen(ChoiceScreen):
     choices = [
         ("menu", "VPinOS menu", "Start in this menu (the default)."),
         ("vpinfe", "VPinFE", "Start straight in VPinFE."),
+        ("vpx-frontend", "VPX Mini-Frontend", "Start straight in Visual Pinball's own mini-frontend."),
     ]
 
     def current_value(self) -> str:
@@ -858,6 +859,22 @@ class SshPasswordAuthScreen(ChoiceScreen):
 
     def current_value(self) -> str:
         return ssh_password_auth()
+
+
+class FrontendsScreen(MenuScreen):
+    """The table browsers, main menu item 2 on an installed system (a live
+    session reaches VPinFE from Testing)."""
+
+    title_text = "Frontends"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "VPinFE", self.terminal("vpinfe"), help="Start the VPinFE frontend."),
+            Item("2", "VPX Mini-Frontend", self.terminal("vpx-frontend"),
+                 help="Start Visual Pinball's own table browser (TableFolders in VPinballX.ini)."),
+            SEPARATOR,
+            self.back_item(),
+        ]
 
 
 class TestingScreen(MenuScreen):
