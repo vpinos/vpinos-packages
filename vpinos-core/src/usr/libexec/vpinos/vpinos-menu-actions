@@ -277,7 +277,8 @@ action_vpxconfig() {
 }
 
 # Setup/Configuration > VPX > Capture Media: vpinos-capture-media records
-# every table's attract mode as frontend media (a video and a still for
+# the attract mode of every table in VPinballX.ini's [Frontend]
+# TableFolders as frontend media (a video and a still for
 # each screen VPinballX.ini has turned on, at that screen's size) into
 # the table's medias/ folder. $1: missing (only what a table doesn't
 # have yet) or all (everything again; the menus ask first). The whole
@@ -292,7 +293,8 @@ action_capture_media() {
     tables=${1:-0}
     missing=${2:-0}
     if [ "$tables" = 0 ]; then
-        echo "No tables found in $HOME/tables."
+        echo "No tables found in the table folders VPinballX.ini lists"
+        echo "([Frontend] TableFolders, or $HOME/tables when it isn't set)."
         pause
         return
     fi

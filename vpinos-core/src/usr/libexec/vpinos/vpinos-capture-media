@@ -4,9 +4,10 @@ attract mode as frontend media, with Visual Pinball's own capture
 (VPinballX_BGFX -CaptureAttract <spec.json>, see the vpinball fork's
 docs/Command Line.md, "Capture specification").
 
-For every table under ~/tables (<folder>/<table>.vpx or one folder
-deeper, skipping folders whose name starts with "_"), and for every
-screen VPinballX.ini has turned on (the Playfield always, the Backglass,
+For every table in VPinballX.ini's [Frontend] TableFolders (folders
+separated by ";", ~/tables when it's not set), found the way Visual
+Pinball's frontend finds them (find_tables), and for every screen
+VPinballX.ini has turned on (the Playfield always, the Backglass,
 ScoreView and Topper when their Output isn't 0), it makes:
 
   medias/(Playfield) <table>.f4v    a video of the attract mode
@@ -36,12 +37,14 @@ Game (Esc) there cancels the table and stops the batch.
 A new file goes in only when its capture worked: it's made in a staging
 folder (medias/.vpinos-capture/, VPX's intermediate frames go there
 too), and the file it replaces, and any other video (or image) of the
-same type, are moved to <table folder>/medias.replaced/ first, never
+same type, are moved to medias.replaced/ (next to medias/) first, never
 deleted.
 
 Each table's record (medias/vpinos.state, JSON keyed by the table's file
-name, so it moves with the table) holds what its media was made from: the table file and the .directb2s
-files next to it (modification time and size). When either changes,
+name, so it moves with the table) holds what its media was made from:
+the table file and the .directb2s files next to it (modification time
+and size; a folder pack: its files, without its asset folders). When
+either changes,
 `missing` recaptures all of that table's media, as `all` would. A table
 `missing` finds already complete, with no record yet, gets one then, so
 a later change is noticed too. The record is only written once every
@@ -57,7 +60,6 @@ changes.
 Runs as the user. Logs to /var/log/vpinos-menu.log.
 """
 
-import glob
 import json
 import os
 import re
@@ -68,7 +70,7 @@ import sys
 import threading
 import time
 
-TABLES = os.path.expanduser("~/tables")
+DEFAULT_TABLES = os.path.expanduser("~/tables")
 VPX_BINARY = "/opt/vpinball/VPinballX_BGFX"
 PREFDIR = "/usr/libexec/vpinos/vpinos-vpx-prefdir"
 MENU_LOG = "/var/log/vpinos-menu.log"
@@ -78,6 +80,10 @@ STATE = os.path.join(
 STATE_FILE = "vpinos.state"
 SUMMARY = os.path.join(STATE, "last-run.txt")
 STAGING = ".vpinos-capture"
+
+# Folders VPX's frontend never looks for tables in (TableCatalog::ScanFolder).
+ASSET_FOLDERS = {"medias", "cache", "user", "music", "altsound", "altcolor", "pinmame",
+                 "pupvideos", "serum", "vni", "scripts", "dmd"}
 
 # (spec id, media type, VPinballX.ini key that turns the screen on)
 DISPLAYS = [
@@ -120,58 +126,143 @@ def prefdir():
         return ""
 
 
-def ini_values():
-    """Every key in VPinballX.ini, lowercased, first one wins: these
-    names are unique across its sections, and vpinos-config reads and
-    writes them the same way (set_ini_value)."""
-    values = {}
+def read_ini():
+    """VPinballX.ini as {section: {key: value}}, names lowercased, the
+    first of a repeated key winning."""
+    ini = {}
+    section = ""
     try:
         with open(os.path.join(prefdir(), "VPinballX.ini"), errors="replace") as f:
             for line in f:
                 line = line.strip()
-                if not line or line[0] in ";#[" or "=" not in line:
+                if line.startswith("[") and line.endswith("]"):
+                    section = line[1:-1].strip().lower()
+                    continue
+                if not line or line[0] in ";#" or "=" not in line:
                     continue
                 key, value = line.split("=", 1)
-                values.setdefault(key.strip().lower(), value.strip())
+                ini.setdefault(section, {}).setdefault(key.strip().lower(), value.strip())
     except OSError:
         pass
-    return values
+    return ini
 
 
-def screens(values):
+def ini_any(ini, key):
+    """A key from whichever section has it first. For the screen and
+    view keys: vpinos-config reads and writes those the same way
+    (set_ini_value), wherever the key is."""
+    for values in ini.values():
+        if key.lower() in values:
+            return values[key.lower()]
+    return ""
+
+
+def screens(ini):
     """The (spec id, media type) of every screen that's turned on."""
     out = []
     for display, media_type, key in DISPLAYS:
-        if key is None or values.get(key.lower(), "0") not in ("", "0"):
+        if key is None or ini_any(ini, key) not in ("", "0"):
             out.append((display, media_type))
     return out
 
 
+def table_roots(ini):
+    """[Frontend] TableFolders, split on ";" as VPX does
+    (FrontendUI::Rescan), the folders that exist, each once. Not set:
+    ~/tables, what vpinos-vpx-frontend.sh sets it to."""
+    value = ini.get("frontend", {}).get("tablefolders", "")
+    roots, seen = [], set()
+    for folder in [f.strip() for f in value.split(";") if f.strip()] or [DEFAULT_TABLES]:
+        real = os.path.realpath(folder)
+        if real in seen:
+            continue
+        seen.add(real)
+        if os.path.isdir(folder):
+            roots.append(folder.rstrip("/") or "/")
+        else:
+            log("table folder %s not found, skipped" % folder)
+    return roots
+
+
 # --- Tables and their media ---------------------------------------------------
 
-def find_tables(only=()):
-    """Table files under ~/tables, one or two folders deep. A .vpz (the
-    expanded format, a folder or a file) counts too; a .vpx wins over a
-    .vpz with the same name in the same folder."""
-    found = {}
-    root = glob.escape(TABLES)
-    for pattern in ("*/*", "*/*/*"):
-        for path in glob.glob(os.path.join(root, pattern)):
-            stem, ext = os.path.splitext(os.path.basename(path))
-            ext = ext.lower()
-            if ext not in (".vpx", ".vpz"):
+# Each table's path as shown in the log and summary: from its root's
+# parent, e.g. spike-tables/Foo/Foo.vpx (find_tables fills it in).
+SHOWN = {}
+
+
+def find_tables(roots, only=()):
+    """The tables VPX's frontend lists (TableCatalog::ScanFolder): every
+    root searched all the way down, a .vpx or .vpz file is a table, a
+    folder with a manifest.json is a folder-pack table (not searched
+    further), and hidden folders and asset folders (medias, cache,
+    pinmame, ...) are skipped. Also skipped, as in the original capture
+    script: folders whose name starts with "_". A .vpx wins over a .vpz
+    of the same name in the same folder: they would share media names."""
+    tables = []
+    visited = set()
+    for root in roots:
+        pending = [root]
+        while pending:
+            folder = pending.pop()
+            real = os.path.realpath(folder)
+            if real in visited:
                 continue
-            folder = os.path.dirname(path)
-            rel = os.path.relpath(folder, TABLES).split(os.sep)
-            if any(p.startswith("_") or p.lower().endswith(".vpz") or p == STAGING for p in rel):
+            visited.add(real)
+            try:
+                entries = list(os.scandir(folder))
+            except OSError:
                 continue
-            key = (folder, stem.lower())
-            if key not in found or ext == ".vpx":
-                found[key] = path
-    tables = sorted(found.values(), key=str.lower)
+            loose = {}
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        low = entry.name.lower()
+                        if entry.name.startswith((".", "_")) or low in ASSET_FOLDERS or low == "medias.replaced":
+                            continue
+                        if os.path.isfile(os.path.join(entry.path, "manifest.json")):
+                            tables.append((entry.path, root))
+                        else:
+                            pending.append(entry.path)
+                    elif entry.is_file():
+                        stem, ext = os.path.splitext(entry.name)
+                        if ext.lower() in (".vpx", ".vpz"):
+                            if stem.lower() not in loose or ext.lower() == ".vpx":
+                                loose[stem.lower()] = entry.path
+                except OSError:
+                    continue
+            tables += [(path, root) for path in loose.values()]
+    for path, root in tables:
+        SHOWN[path] = os.path.relpath(path, os.path.dirname(root))
+    out = sorted({path for path, _ in tables}, key=lambda t: SHOWN[t].lower())
     if only:
-        tables = [t for t in tables if any(o.lower() in t.lower() for o in only)]
-    return tables
+        out = [t for t in out if any(o.lower() in t.lower() for o in only)]
+    return out
+
+
+def shown(table):
+    return SHOWN.get(table, table)
+
+
+def is_pack(table):
+    return os.path.isdir(table)
+
+
+def table_name(table):
+    """The name in its media files: the file name without .vpx/.vpz, or
+    a folder pack's folder name (TableCatalog::SelectMediaSet)."""
+    name = os.path.basename(table)
+    return name if is_pack(table) else os.path.splitext(name)[0]
+
+
+def table_home(table):
+    """The folder its medias/ is in: the pack itself, or the table
+    file's folder."""
+    return table if is_pack(table) else os.path.dirname(table)
+
+
+def medias_dir(table):
+    return os.path.join(table_home(table), "medias")
 
 
 def existing(medias, media_type, stem, exts):
@@ -196,9 +287,11 @@ def existing(medias, media_type, stem, exts):
 
 
 def sources(table):
-    """What a table's media is made from: the table file (a .vpz folder:
-    everything in it) and every .directb2s in its folder, each as
-    [modification time in ns, size]."""
+    """What a table's media is made from, each as [modification time in
+    ns, size]: the table file and every .directb2s next to it. A folder
+    pack: its newest file and total size, asset folders left out
+    (medias/ is written by this script, pinmame/ nvram by every game),
+    and every .directb2s at its top."""
     out = {}
 
     def add(path, name):
@@ -208,9 +301,12 @@ def sources(table):
         except OSError:
             pass
 
-    if os.path.isdir(table):
+    if is_pack(table):
         newest, total = 0, 0
-        for dirpath, _, names in os.walk(table):
+        for dirpath, dirnames, names in os.walk(table):
+            dirnames[:] = [d for d in dirnames
+                           if not d.startswith(".") and d.lower() not in ASSET_FOLDERS
+                           and d.lower() != "medias.replaced"]
             for name in names:
                 try:
                     st = os.stat(os.path.join(dirpath, name))
@@ -220,7 +316,7 @@ def sources(table):
         out[os.path.basename(table)] = [newest, total]
     else:
         add(table, os.path.basename(table))
-    folder = os.path.dirname(table)
+    folder = table_home(table)
     try:
         names = os.listdir(folder)
     except OSError:
@@ -232,7 +328,7 @@ def sources(table):
 
 
 def state_path(table):
-    return os.path.join(os.path.dirname(table), "medias", STATE_FILE)
+    return os.path.join(medias_dir(table), STATE_FILE)
 
 
 def read_state(table):
@@ -272,9 +368,8 @@ def plan(table, displays, mode, entry):
     """(todo, effective mode, its sources): todo is {kind: [(display,
     media type), ...]} still to capture. A table whose .vpx or
     .directb2s changed since its record is captured as `all`."""
-    folder = os.path.dirname(table)
-    stem = os.path.splitext(os.path.basename(table))[0]
-    medias = os.path.join(folder, "medias")
+    stem = table_name(table)
+    medias = medias_dir(table)
     now = sources(table)
     if mode == "missing" and entry is not None and entry.get("sources") != now:
         mode = "changed"
@@ -341,7 +436,7 @@ def capture(table, kind, wanted, staging, view):
     staged file) VPX wrote; empty the displays it skipped because the
     table drew nothing there."""
     spec_mode, ext, _, timeout = KINDS[kind]
-    stem = os.path.splitext(os.path.basename(table))[0]
+    stem = table_name(table)
     files = {display: os.path.join(staging, "(%s) %s%s" % (media_type, stem, ext))
              for display, media_type in wanted}
     spec = {
@@ -431,14 +526,13 @@ def capture(table, kind, wanted, staging, view):
 def install(table, media_type, kind, staged):
     """Moves the new file into medias/, and whatever it replaces (any
     file of the same type and kind) to medias.replaced/ first."""
-    folder = os.path.dirname(table)
-    stem = os.path.splitext(os.path.basename(table))[0]
-    medias = os.path.join(folder, "medias")
+    stem = table_name(table)
+    medias = medias_dir(table)
     target = os.path.join(medias, os.path.basename(staged))
     for old in existing(medias, media_type, stem, KINDS[kind][2]) + ([target] if os.path.lexists(target) else []):
         if not os.path.lexists(old):
             continue
-        replaced = os.path.join(folder, "medias.replaced")
+        replaced = os.path.join(table_home(table), "medias.replaced")
         os.makedirs(replaced, exist_ok=True)
         os.replace(old, os.path.join(replaced, os.path.basename(old)))
     os.replace(staged, target)
@@ -447,8 +541,9 @@ def install(table, media_type, kind, staged):
 # --- Commands -----------------------------------------------------------------
 
 def cmd_status():
-    displays = screens(ini_values())
-    tables = find_tables()
+    ini = read_ini()
+    displays = screens(ini)
+    tables = find_tables(table_roots(ini))
     missing = sum(1 for t in tables if plan(t, displays, "missing", read_state(t))[0])
     print(len(tables), missing)
     return 0
@@ -465,10 +560,11 @@ def cmd_summary():
 
 
 def cmd_run(mode, only):
-    values = ini_values()
-    displays = screens(values)
-    view = BGSET_VIEW.get(values.get("bgset", ""), "default")
-    tables = find_tables(only)
+    ini = read_ini()
+    displays = screens(ini)
+    view = BGSET_VIEW.get(ini_any(ini, "BGSet"), "default")
+    roots = table_roots(ini)
+    tables = find_tables(roots, only)
     record = {t: read_state(t) for t in tables}
     todo = []
     for table in tables:
@@ -487,19 +583,20 @@ def cmd_run(mode, only):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)
 
-    log("START %s: %d of %d tables (%d changed), screens %s, view %s" % (
-        mode, len(todo), len(tables), changed, ",".join(d for d, _ in displays), view))
+    log("START %s: %d of %d tables (%d changed) in %s, screens %s, view %s" % (
+        mode, len(todo), len(tables), changed, ";".join(roots) or "-",
+        ",".join(d for d, _ in displays), view))
     started = time.time()
     made_count = 0
     failures = []
     status_all = "done"
     try:
         for index, (table, kinds, how, now) in enumerate(todo, 1):
-            rel = os.path.relpath(table, TABLES)
+            rel = shown(table)
             old = record[table] or {}
             empty = set(old.get("empty", [])) if how == "missing" else set()
             all_ok = True
-            staging = os.path.join(os.path.dirname(table), "medias", STAGING)
+            staging = os.path.join(medias_dir(table), STAGING)
             shutil.rmtree(staging, ignore_errors=True)
             os.makedirs(staging, exist_ok=True)
             try:
@@ -546,6 +643,7 @@ def cmd_run(mode, only):
             "finished" if status_all == "done" else "stopped",
             time.strftime("%Y-%m-%d %H:%M")),
         "",
+        "Table folders: %s." % ("; ".join(roots) or "none found"),
         "Tables: %d checked, %d needed media (%d of them recaptured because the .vpx or .directb2s changed)."
         % (len(tables), len(todo), changed),
         "Screens: %s." % ", ".join(t for _, t in displays),
@@ -554,7 +652,7 @@ def cmd_run(mode, only):
     if failures:
         lines += ["", "Didn't work (%d):" % len(failures)] + ["  " + f for f in failures]
     no_content = [
-        "  %s: %s" % (os.path.relpath(t, TABLES), ", ".join(e["empty"]))
+        "  %s: %s" % (shown(t), ", ".join(e["empty"]))
         for t, e in sorted(record.items())
         if e and e.get("empty")
     ]

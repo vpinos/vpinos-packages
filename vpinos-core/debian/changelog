@@ -1,3 +1,15 @@
+vpinos-core (1.1.42) trixie; urgency=medium
+
+  * Capture Media now covers every table in the folders listed in
+    VPinballX.ini's [Frontend] TableFolders (separated by ";"), not only
+    ~/tables, which is still used when the key isn't set. Tables are
+    found the same way Visual Pinball's own frontend finds them: every
+    folder is searched all the way down, folder packs (a folder with a
+    manifest.json) are included, and asset folders such as medias/,
+    cache/ and pinmame/ are skipped.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 08 Dec 2026 17:39:30 -0600
+
 vpinos-core (1.1.41) trixie; urgency=medium
 
   * New: Setup/Configuration > VPX > Capture Media records each table's
