@@ -84,6 +84,32 @@ case "$1" in
             seed /etc/vpinos/hyprland.conf vpinos:vpinos 0644
             seed /etc/vpinos/table-rotation.conf vpinos:vpinos 0644
 
+            # Volume keys (core 1.1.39): hyprland.conf is seed-only, so
+            # cabinets seeded before the default had them get the binds
+            # appended here. Once, ever (stamped like seed): binds the
+            # user deletes stay deleted. A file that already has them (a
+            # fresh seed, or added by hand) is only stamped. Appending
+            # keeps the file's owner and everything vpinos-config wrote.
+            if [ ! -e "$STAMPS/volume-keys" ]; then
+                conf=/etc/vpinos/hyprland.conf
+                if [ -f "$conf" ] && ! grep -q 'XF86AudioRaiseVolume' "$conf"; then
+                    cat >> "$conf" <<'EOF'
+
+# Volume keys -- the speaker +/-/mute keys on multimedia keyboards, in
+# both modes and over any client, fullscreen VPX included (Hyprland takes
+# them before the client sees them). wpctl changes the default output
+# that VPinOS Configuration picks; WirePlumber keeps the level across
+# reboots. `e` repeats while held, `l` works while the screen is locked
+# or inhibited. -l 1.0 stops at 100%.
+bindel = , XF86AudioRaiseVolume, exec, wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+bindel = , XF86AudioLowerVolume, exec, wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+bindl = , XF86AudioMute, exec, wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+EOF
+                fi
+                mkdir -p "$STAMPS"
+                touch "$STAMPS/volume-keys"
+            fi
+
             setup_vpinfe
 
             # The menu, launcher and fetch service append to these as

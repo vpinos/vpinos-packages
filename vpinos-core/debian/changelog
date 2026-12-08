@@ -1,3 +1,14 @@
+vpinos-core (1.1.39) trixie; urgency=medium
+
+  * The volume keys on multimedia keyboards (speaker up, down and mute)
+    now set the volume, in every program started from the menu, Visual
+    Pinball included. Volume up stops at 100%, and the level is kept
+    across reboots. Existing cabinets get the keys added to
+    /etc/vpinos/hyprland.conf once by this update; if you remove them
+    there, they stay removed.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 08 Dec 2026 09:16:03 -0600
+
 vpinos-core (1.1.38) trixie; urgency=medium
 
   * Main menu item 2 is now Frontends, with VPinFE and the new VPX
