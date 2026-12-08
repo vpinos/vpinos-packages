@@ -289,7 +289,7 @@ vpinfe_beta_state() {
     /usr/libexec/vpinos/vpinos-vpinfe-beta-setup.sh status 2>/dev/null
 }
 
-# Setup > VPinFE 3.0 Beta: join or leave the VPinFE beta channel (see
+# Setup/Configuration > Beta Channel > VPinFE 3.0 Beta: join or leave the VPinFE beta channel (see
 # vpinos-vpinfe-beta-setup.sh). Runs straight in this tty, like VPX
 # Editor's install, so the apt output stays visible.
 action_vpinfe_beta() {
@@ -335,7 +335,7 @@ action_vpinfe_beta() {
     pause
 }
 
-# Setup > VPX Addon Plugins: install or remove an optional VPX plugin
+# Setup/Configuration > VPX > VPX Addon Plugins: install or remove an optional VPX plugin
 # (notes/vpx-plugins.md). apt runs as root through
 # vpinos-vpx-plugin-setup.sh, straight in this tty so its output stays
 # visible; copying the plugin into the VPX folder and the VPinballX.ini
@@ -620,11 +620,6 @@ action_dof_test_table() {
         dir=/usr/share/vpx-dof-test-table
     fi
     launch vpinball /opt/vpinball/VPinballX_BGFX -play "$dir/DOF_test/DOF_test.vpx"
-}
-
-action_testing_vpinfe() {
-    log "selected testing/vpinfe"
-    launch vpinfe /opt/vpinfe/vpinfe
 }
 
 # Live CD only -- lets you SSH in with a password instead of a key, for

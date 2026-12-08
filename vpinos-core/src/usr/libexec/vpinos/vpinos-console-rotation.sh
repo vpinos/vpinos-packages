@@ -4,7 +4,7 @@
 # mounted in portrait. Hyprland's own rotation (vpinos-config's Table
 # Screen Rotation) can't reach the console: the console isn't a Wayland
 # client, so it has its own separate setting, chosen in vpinos-menu's
-# Setup > Console Rotation.
+# Setup/Configuration > VPinOS > Console Rotation.
 #
 # Value is fbcon's own numbering (kernel Documentation/fb/fbcon.rst),
 # which runs the OPPOSITE way to Hyprland's `transform`:

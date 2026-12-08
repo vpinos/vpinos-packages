@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the SSF Speaker Test table on demand -- called via `sudo` from
-# vpinos-menu's Testing > SSF Speaker Test when it isn't installed yet.
+# vpinos-menu's Testing > VPX Tables > SSF Speaker Test when it isn't installed yet.
 # Not in the ISO and not a vpinos-core dependency, same as VPX Editor:
 # it's only useful on a cabinet with a 7.1 Surround Sound Feedback (SSF)
 # speaker setup. The vpx-ssf-test-table package (Architecture: all, so
@@ -36,7 +36,7 @@ case "$1" in
         echo "Updating package lists..."
         apt-get update || {
             log "apt-get update failed"
-            echo "apt-get update failed -- is the network up? (Setup > Network Settings)"
+            echo "apt-get update failed -- is the network up? (Setup/Configuration > VPinOS > Network Settings)"
             exit 1
         }
 

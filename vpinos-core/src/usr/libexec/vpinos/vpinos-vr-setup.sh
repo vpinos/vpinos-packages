@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs VR (WiVRn) support on demand -- called via `sudo` from
-# vpinos-menu's VR > Setup submenu. None of this is in the ISO:
+# vpinos-menu's Setup/Configuration > VPX > VR > Setup submenu. None of this is in the ISO:
 # WiVRn, adb and the encoder libraries only matter to the few cabinets
 # with a headset, so they're pulled at runtime instead of growing the
 # image for everyone (needs internet; on the live USB it's lost on
@@ -62,7 +62,7 @@ case "$1" in
         echo "Updating package lists..."
         apt-get update || {
             log "apt-get update failed"
-            echo "apt-get update failed -- is the network up? (Setup > Network Settings)"
+            echo "apt-get update failed -- is the network up? (Setup/Configuration > VPinOS > Network Settings)"
             exit 1
         }
 

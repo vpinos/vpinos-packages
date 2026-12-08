@@ -229,7 +229,7 @@ VPX_PLUGIN_CATALOG = "/usr/share/vpinos/vpx-plugins"
 
 
 def vpx_plugins() -> list[dict[str, str]]:
-    """Setup > VPX Addon Plugins' catalog (notes/vpx-plugins.md): one
+    """Setup/Configuration > VPX > VPX Addon Plugins' catalog (notes/vpx-plugins.md): one
     KEY="value" file per plugin, the same files the shell side sources.
     "id" is the file name, which the actions take. Sorted by NAME."""
     found = []
@@ -565,28 +565,19 @@ class MainScreen(MenuScreen):
         super().__init__(())
 
     def items(self) -> list[Optional[Item]]:
-        items: list[Optional[Item]] = [
-            Item("1", "Setup", self.open(SetupScreen),
-                 help="Screens, GPU driver, network, VPinball and VPinFE settings, the VPinFE beta."),
-        ]
         if is_installed():
-            items += [
-                Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
-                Item("3", "VR", self.open(VrScreen), help="Play in a VR headset over WiVRn."),
-                Item("4", "Update VPinOS", self.terminal("update", restart=True),
-                     help="Install the latest VPinOS updates (needs internet)."),
-                Item("5", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
-                Item("6", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool and Pinscape-Cross."),
-            ]
+            last = Item("5", "Update VPinOS", self.terminal("update", restart=True),
+                         help="Install the latest VPinOS updates (needs internet).")
         else:
-            items += [
-                Item("2", "Testing", self.open(TestingScreen), help="Try the cabinet out, VPinFE included."),
-                Item("3", "VR", self.open(VrScreen), help="Play in a VR headset over WiVRn."),
-                Item("4", "Install VPinOS", self.install,
-                     help="Install VPinOS from this USB stick to a disk."),
-                Item("5", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool and Pinscape-Cross."),
-            ]
-        items += [
+            last = Item("5", "Install VPinOS", self.install,
+                         help="Install VPinOS from this USB stick to a disk.")
+        items: list[Optional[Item]] = [
+            Item("1", "Setup/Configuration", self.open(SetupScreen),
+                 help="VPinOS, VPX (VR included) and VPinFE settings, and the beta channel."),
+            Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
+            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool and Pinscape-Cross."),
+            Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
+            last,
             SEPARATOR,
             Item("q", "Quit to shell", self.quit, help="Leave the menu for a command prompt (type vpinos-menu to come back)."),
             Item("s", "Shutdown", self.confirm("Shut down now?", "shutdown"), help="Turn the cabinet off."),
@@ -636,7 +627,28 @@ def confirm(screen: MenuScreen, question: str, action: str, name: str) -> Callab
 
 
 class SetupScreen(MenuScreen):
-    title_text = "Setup"
+    """Everything that configures the cabinet, in four groups, each its
+    own submenu."""
+
+    title_text = "Setup/Configuration"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "VPinOS", self.open(SetupVpinosScreen),
+                 help="Screens, console rotation, GPU driver, network, what starts at boot."),
+            Item("2", "VPX", self.open(SetupVpxScreen),
+                 help="Visual Pinball: VPXConfig, the optional addon plugins, VR."),
+            Item("3", "VPinFE", self.open(SetupVpinfeScreen),
+                 help="VPinFE's button and controller mapping."),
+            Item("4", "Beta Channel", self.open(SetupBetaScreen),
+                 help="Try beta versions before they're released, such as VPinFE 3.0."),
+            SEPARATOR,
+            self.back_item(),
+        ]
+
+
+class SetupVpinosScreen(MenuScreen):
+    title_text = "VPinOS"
 
     def items(self) -> list[Optional[Item]]:
         items: list[Optional[Item]] = [
@@ -649,17 +661,9 @@ class SetupScreen(MenuScreen):
                  help="Screens, refresh rates, table rotation, VPinball and VPinFE options."),
             Item("4", "Network Settings", self.terminal("network"),
                  help="Wired and Wi-Fi connections, and the hostname."),
-            Item("5", "VPXConfig", self.terminal("vpxconfig"),
-                 help="Advanced VPinball configuration (VPinballX.ini)."),
-            Item("6", "VPinFE Map Controls", self.terminal("vpinfe-map-controls"),
-                 help="Map your buttons and controller in VPinFE."),
-            Item("7", "VPinFE 3.0 Beta", self.open(VpinfeBetaScreen), value=vpinfe_beta_state(),
-                 help="Try the VPinFE 3.0 beta, or go back to VPinFE 2.x."),
-            Item("8", "VPX Addon Plugins", self.open(VpxPluginsScreen),
-                 help="Optional Visual Pinball plugins, such as the QR scanner plugin."),
         ]
         if settings_kept():
-            items.append(Item("9", "Boot on startup", self.open(BootModeScreen), value=boot_mode(),
+            items.append(Item("5", "Boot on startup", self.open(BootModeScreen), value=boot_mode(),
                               help="What starts when the cabinet is switched on."))
         return items + [SEPARATOR, self.back_item()]
 
@@ -674,6 +678,45 @@ class SetupScreen(MenuScreen):
             self.app.run_action_in_terminal(("vpinos-config",))
 
 
+class SetupVpxScreen(MenuScreen):
+    title_text = "VPX"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "VPXConfig", self.terminal("vpxconfig"),
+                 help="Advanced VPinball configuration (VPinballX.ini)."),
+            Item("2", "VPX Addon Plugins", self.open(VpxPluginsScreen),
+                 help="Optional Visual Pinball plugins, such as the QR scanner plugin."),
+            Item("3", "VR", self.open(VrScreen), help="Play in a VR headset over WiVRn."),
+            SEPARATOR,
+            self.back_item(),
+        ]
+
+
+class SetupVpinfeScreen(MenuScreen):
+    title_text = "VPinFE"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "VPinFE Map Controls", self.terminal("vpinfe-map-controls"),
+                 help="Map your buttons and controller in VPinFE."),
+            SEPARATOR,
+            self.back_item(),
+        ]
+
+
+class SetupBetaScreen(MenuScreen):
+    title_text = "Beta Channel"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "VPinFE 3.0 Beta", self.open(VpinfeBetaScreen), value=vpinfe_beta_state(),
+                 help="Try the VPinFE 3.0 beta, or go back to VPinFE 2.x."),
+            SEPARATOR,
+            self.back_item(),
+        ]
+
+
 class MonitorPickScreen(MenuScreen):
     """Which screen a windowed program opens on. The picked connector name
     is passed to `action` in vpinos-menu-actions."""
@@ -681,7 +724,7 @@ class MonitorPickScreen(MenuScreen):
     info_text = "Which screen should VPinOS Configuration open on? Pick one you can see all of."
     action = "vpinos-config"
     program = "VPinOS Configuration"
-    back_help = "Back to Setup."
+    back_help = "Back to VPinOS."
 
     def __init__(self, path: tuple[str, ...], monitors: list[Monitor]) -> None:
         super().__init__(path)
@@ -793,7 +836,7 @@ class VpinfeBetaScreen(MenuScreen):
 
 
 class VpxPluginsScreen(MenuScreen):
-    """The plugins Setup > VPX Addon Plugins offers, one row each, from
+    """The plugins Setup/Configuration > VPX > VPX Addon Plugins offers, one row each, from
     the catalog (vpx_plugins)."""
 
     title_text = "VPX Addon Plugins"
@@ -862,8 +905,7 @@ class SshPasswordAuthScreen(ChoiceScreen):
 
 
 class FrontendsScreen(MenuScreen):
-    """The table browsers, main menu item 2 on an installed system (a live
-    session reaches VPinFE from Testing)."""
+    """The table browsers, main menu item 2."""
 
     title_text = "Frontends"
 
@@ -882,38 +924,83 @@ class TestingScreen(MenuScreen):
 
     def items(self) -> list[Optional[Item]]:
         items: list[Optional[Item]] = [
-            Item("1", "Launch VPinball Example Table", self.terminal("example-table"),
+            Item("1", "VPX Tables", self.open(TestingVpxTablesScreen),
+                 help="The example table, and tables that test the speakers and DOF toys."),
+        ]
+        if not is_installed():
+            items += [
+                Item("2", "SSH Password Authentication", self.open(SshPasswordAuthScreen),
+                     value=ssh_password_auth(), help="Allow SSH logins with a password while testing."),
+            ]
+        return items + [SEPARATOR, self.back_item()]
+
+
+class TestingVpxTablesScreen(MenuScreen):
+    title_text = "VPX Tables"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "Example Table", self.terminal("example-table"),
                  help="Play VPinball's bundled example table."),
             Item("2", "SSF Speaker Test", self.terminal("ssf-test-table"), value=ssf_test_table_state(),
                  help="Check a 7.1 SSF cabinet's speakers one at a time (installs on first use, ~9 MB)."),
             Item("3", "DOF Test", self.terminal("dof-test-table"), value=dof_test_table_state(),
                  help="Step through DOF events E901-E990 to test each toy (installs on first use, ~8 MB)."),
+            SEPARATOR,
+            self.back_item(),
         ]
-        if not is_installed():
-            items += [
-                Item("4", "VPinFE", self.terminal("testing-vpinfe"), help="Start the VPinFE frontend."),
-                Item("5", "SSH Password Authentication", self.open(SshPasswordAuthScreen),
-                     value=ssh_password_auth(), help="Allow SSH logins with a password while testing."),
-            ]
-        return items + [SEPARATOR, self.back_item()]
 
 
 class ToolsScreen(MenuScreen):
     title_text = "Tools"
 
     def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "System", self.open(ToolsSystemScreen),
+                 help="System info, and resetting a live USB's saved settings."),
+            Item("2", "VPX", self.open(ToolsVpxScreen), help="VPX Editor and vpxtool."),
+            Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross, for Pinscape Pico boards."),
+            SEPARATOR,
+            self.back_item(),
+        ]
+
+
+class ToolsVpxScreen(MenuScreen):
+    title_text = "VPX"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "VPX Editor", self.terminal("vpx-editor"), value=vpx_editor_state(),
+                 help="Edit tables (installs on first use, ~530 MB)."),
+            Item("2", "vpxtool", self.terminal("vpxtool"), value=vpxtool_state(),
+                 help="Command-line table tools in a shell (installs on first use, ~6 MB)."),
+            SEPARATOR,
+            self.back_item(),
+        ]
+
+
+class ToolsDofScreen(MenuScreen):
+    title_text = "DOF"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "Pinscape-Cross", self.terminal("pinscape-cross"), value=pinscape_cross_state(),
+                 help="Configure a Pinscape Pico board (installs on first use, up to ~180 MB)."),
+            SEPARATOR,
+            self.back_item(),
+        ]
+
+
+class ToolsSystemScreen(MenuScreen):
+    title_text = "System"
+
+    def items(self) -> list[Optional[Item]]:
         items: list[Optional[Item]] = [
             Item("1", "System Info (Debug)", self.terminal("sysinfo"),
                  help="Hardware, drivers, screens and sound devices."),
-            Item("2", "VPX Editor", self.terminal("vpx-editor"), value=vpx_editor_state(),
-                 help="Edit tables (installs on first use, ~530 MB)."),
-            Item("3", "vpxtool", self.terminal("vpxtool"), value=vpxtool_state(),
-                 help="Command-line table tools in a shell (installs on first use, ~6 MB)."),
-            Item("4", "Pinscape-Cross", self.terminal("pinscape-cross"), value=pinscape_cross_state(),
-                 help="Configure a Pinscape Pico board (installs on first use, up to ~180 MB)."),
         ]
         if persistence()[0] == "saving":
-            items.append(Item("5", "Reset Saved Settings",
+            items.append(Item("2", "Reset Saved Settings",
                               confirm(self, "Clear all saved settings on this USB stick and reboot?",
                                       "reset-saved-settings", "tools/reset-saved-settings"),
                               help="Start fresh: clears what's saved on this USB stick, then reboots."))
@@ -947,7 +1034,7 @@ class VrScreen(MenuScreen):
     def vr(self, action: str) -> Callable[[], None]:
         def run() -> None:
             if not vr_installed():
-                self.app.notify("VR components not installed, run VR > Setup first.", severity="warning")
+                self.app.notify("VR components not installed, run Setup in this menu first.", severity="warning")
                 return
             self.app.run_action_in_terminal((action,))
         return run
@@ -966,7 +1053,7 @@ class VrSetupScreen(MenuScreen):
         return "\n".join(lines)
 
     def items(self) -> list[Optional[Item]]:
-        # GPU Driver is the same screen as Setup > GPU Driver -- a second
+        # GPU Driver is the same screen as Setup/Configuration > VPinOS > GPU Driver -- a second
         # way in for VR-only users (NVENC needs the proprietary driver).
         return [
             Item("1", "GPU Driver", self.open(GpuDriverScreen), value=gpu_driver(),

@@ -20,7 +20,7 @@
 #
 #   vpinos-persistence.sh setup    vpinos-persistence.service, at boot
 #   vpinos-persistence.sh status   the state and a sentence, for the menus
-#   vpinos-persistence.sh reset    Tools > Reset Saved Settings (sudo'd)
+#   vpinos-persistence.sh reset    Tools > System > Reset Saved Settings (sudo'd)
 #
 # setup and reset are root-only: partitioning and mounting -- see
 # /etc/sudoers.d/vpinos-core for reset, scoped to this one script, same

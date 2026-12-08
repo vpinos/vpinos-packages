@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs or removes an optional VPX plugin package -- called via `sudo`
-# from vpinos-menu's Setup > VPX Addon Plugins (vpinos-menu-actions'
+# from vpinos-menu's Setup/Configuration > VPX > VPX Addon Plugins (vpinos-menu-actions'
 # action_vpx_plugin). The plugins aren't in the ISO and aren't
 # vpinos-core dependencies. Each is a vpx-plugin-<id> package from the
 # VPinOS deb-repo, repacked from the plugin's GitHub release by
@@ -61,7 +61,7 @@ case "$cmd" in
         echo "Updating package lists..."
         apt-get update || {
             log "apt-get update failed"
-            echo "apt-get update failed -- is the network up? (Setup > Network Settings)"
+            echo "apt-get update failed -- is the network up? (Setup/Configuration > VPinOS > Network Settings)"
             exit 1
         }
 

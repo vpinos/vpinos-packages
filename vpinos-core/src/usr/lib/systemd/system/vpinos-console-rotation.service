@@ -1,4 +1,4 @@
-# Re-applies the console rotation chosen in vpinos-menu's Setup >
+# Re-applies the console rotation chosen in vpinos-menu's Setup/Configuration > VPinOS >
 # Console Rotation on every boot -- /sys/class/graphics/fbcon/rotate_all
 # doesn't persist across a reboot. Before getty@tty1.service so the
 # menu (auto-login on tty1) comes up already rotated. See

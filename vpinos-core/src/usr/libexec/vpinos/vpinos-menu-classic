@@ -208,12 +208,37 @@ console_rotation_submenu() {
     done
 }
 
-# Everything that configures the cabinet rather than runs/tests it.
+# Everything that configures the cabinet rather than runs/tests it, in
+# four groups, each its own submenu.
 setup_submenu() {
     while true; do
         clear
         print_logo
-        echo "            Setup"
+        echo "     Setup/Configuration"
+        echo "=============================="
+        echo "1) VPinOS"
+        echo "2) VPX"
+        echo "3) VPinFE"
+        echo "4) Beta Channel"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) setup_vpinos_submenu ;;
+            2) setup_vpx_submenu ;;
+            3) setup_vpinfe_submenu ;;
+            4) setup_beta_submenu ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+setup_vpinos_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo " Setup/Configuration > VPinOS"
         echo "=============================="
         gcur=$(cat /etc/vpinos/gpu-driver 2>/dev/null)
         [ -z "$gcur" ] && gcur=default
@@ -221,14 +246,10 @@ setup_submenu() {
         echo "2) GPU Driver: $gcur"
         echo "3) VPinOS Configuration"
         echo "4) Network Settings"
-        echo "5) VPXConfig (Advanced VPinball Configuration)"
-        echo "6) VPinFE Map Controls"
-        echo "7) VPinFE 3.0 Beta: $(vpinfe_beta_state)"
-        echo "8) VPX Addon Plugins"
         if settings_kept; then
             bcur=$(cat /etc/vpinos/boot-mode 2>/dev/null)
             [ -z "$bcur" ] && bcur=menu
-            echo "9) Boot on startup: $bcur"
+            echo "5) Boot on startup: $bcur"
         fi
         echo "q) Back"
         echo "=============================="
@@ -238,11 +259,65 @@ setup_submenu() {
             2) gpu_driver_submenu ;;
             3) action_vpinos_config ;;
             4) action_network ;;
-            5) action_vpxconfig ;;
-            6) action_vpinfe_map_controls ;;
-            7) vpinfe_beta_submenu ;;
-            8) vpx_plugins_submenu ;;
-            9) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
+            5) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+setup_vpx_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "  Setup/Configuration > VPX"
+        echo "=============================="
+        echo "1) VPXConfig (Advanced VPinball Configuration)"
+        echo "2) VPX Addon Plugins"
+        echo "3) VR"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) action_vpxconfig ;;
+            2) vpx_plugins_submenu ;;
+            3) vr_submenu ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+setup_vpinfe_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo " Setup/Configuration > VPinFE"
+        echo "=============================="
+        echo "1) VPinFE Map Controls"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) action_vpinfe_map_controls ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+setup_beta_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "Setup/Configuration > Beta Channel"
+        echo "=============================="
+        echo "1) VPinFE 3.0 Beta: $(vpinfe_beta_state)"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) vpinfe_beta_submenu ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -271,7 +346,7 @@ vpinfe_beta_submenu() {
     done
 }
 
-# Setup > VPX Addon Plugins: one numbered row per catalog entry
+# Setup/Configuration > VPX > VPX Addon Plugins: one numbered row per catalog entry
 # (vpinos-vpx-plugins list), then vpx_plugin_submenu for the one picked.
 vpx_plugins_submenu() {
     while true; do
@@ -405,7 +480,34 @@ testing_submenu() {
         print_logo
         echo "           Testing"
         echo "=============================="
-        echo "1) Launch VPinball Example Table"
+        echo "1) VPX Tables"
+        if ! is_installed; then
+            if [ -e /etc/ssh/sshd_config.d/99-vpinos-live-testing.conf ]; then
+                sshacur=on
+            else
+                sshacur=off
+            fi
+            echo "2) SSH Password Authentication: $sshacur"
+        fi
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) testing_vpx_tables_submenu ;;
+            2) if is_installed; then invalid; else ssh_password_auth_submenu; fi ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+testing_vpx_tables_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "     Testing > VPX Tables"
+        echo "=============================="
+        echo "1) Example Table"
         if ssf_test_table_installed; then
             sstate=""
         else
@@ -418,15 +520,6 @@ testing_submenu() {
             dstate=" (not installed)"
         fi
         echo "3) DOF Test$dstate"
-        if ! is_installed; then
-            echo "4) VPinFE"
-            if [ -e /etc/ssh/sshd_config.d/99-vpinos-live-testing.conf ]; then
-                sshacur=on
-            else
-                sshacur=off
-            fi
-            echo "5) SSH Password Authentication: $sshacur"
-        fi
         echo "q) Back"
         echo "=============================="
         choose
@@ -434,8 +527,6 @@ testing_submenu() {
             1) action_example_table ;;
             2) action_ssf_test_table ;;
             3) action_dof_test_table ;;
-            4) if is_installed; then invalid; else action_testing_vpinfe; fi ;;
-            5) if is_installed; then invalid; else ssh_password_auth_submenu; fi ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -448,32 +539,32 @@ tools_submenu() {
         print_logo
         echo "            Tools"
         echo "=============================="
-        if [ "$(dpkg --print-architecture)" != amd64 ]; then
-            estate=" (amd64 only)"
-        elif vpx_editor_installed; then
-            estate=""
-        else
-            estate=" (not installed)"
-        fi
+        echo "1) System"
+        echo "2) VPX"
+        echo "3) DOF"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) tools_system_submenu ;;
+            2) tools_vpx_submenu ;;
+            3) tools_dof_submenu ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+tools_system_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "        Tools > System"
+        echo "=============================="
         echo "1) System Info (Debug)"
-        if vpxtool_installed; then
-            xstate=""
-        else
-            xstate=" (not installed)"
-        fi
-        if [ "$(dpkg --print-architecture)" != amd64 ]; then
-            pstate=" (amd64 only)"
-        elif pinscape_cross_installed; then
-            pstate=""
-        else
-            pstate=" (not installed)"
-        fi
-        echo "2) VPX Editor$estate"
-        echo "3) vpxtool$xstate"
-        echo "4) Pinscape-Cross$pstate"
         if [ "$(persistence_state)" = saving ]; then
             saved=1
-            echo "5) Reset Saved Settings"
+            echo "2) Reset Saved Settings"
         else
             saved=0
         fi
@@ -482,10 +573,7 @@ tools_submenu() {
         choose
         case "$choice" in
             1) action_sysinfo ;;
-            2) action_vpx_editor ;;
-            3) action_vpxtool ;;
-            4) action_pinscape_cross ;;
-            5)
+            2)
                 if [ "$saved" = 0 ]; then
                     invalid
                 elif confirm "Clear all saved settings on this USB stick and reboot?"; then
@@ -494,6 +582,63 @@ tools_submenu() {
                     log "selected tools/reset-saved-settings, cancelled"
                 fi
                 ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+tools_vpx_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "         Tools > VPX"
+        echo "=============================="
+        if [ "$(dpkg --print-architecture)" != amd64 ]; then
+            estate=" (amd64 only)"
+        elif vpx_editor_installed; then
+            estate=""
+        else
+            estate=" (not installed)"
+        fi
+        if vpxtool_installed; then
+            xstate=""
+        else
+            xstate=" (not installed)"
+        fi
+        echo "1) VPX Editor$estate"
+        echo "2) vpxtool$xstate"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) action_vpx_editor ;;
+            2) action_vpxtool ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+tools_dof_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "         Tools > DOF"
+        echo "=============================="
+        if [ "$(dpkg --print-architecture)" != amd64 ]; then
+            pstate=" (amd64 only)"
+        elif pinscape_cross_installed; then
+            pstate=""
+        else
+            pstate=" (not installed)"
+        fi
+        echo "1) Pinscape-Cross$pstate"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) action_pinscape_cross ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -525,7 +670,7 @@ vr_setup_submenu() {
         echo "=============================="
         choose
         case "$choice" in
-            # Same submenu as Setup > GPU Driver -- a second way in for
+            # Same submenu as Setup/Configuration > VPinOS > GPU Driver -- a second way in for
             # VR-only users (NVENC needs the proprietary driver).
             1) gpu_driver_submenu ;;
             2) action_vr_install ;;
@@ -564,7 +709,7 @@ vr_submenu() {
         case "$choice" in
             [2-8])
                 if [ "$vrok" = 0 ]; then
-                    echo "VR components not installed, run VR > Setup first."
+                    echo "VR components not installed, run 1) Setup first."
                     sleep 2
                     continue
                 fi
@@ -614,18 +759,14 @@ while true; do
     if ! is_installed; then
         live_settings_note
     fi
-    echo "1) Setup"
+    echo "1) Setup/Configuration"
+    echo "2) Frontends"
+    echo "3) Tools"
+    echo "4) Testing"
     if is_installed; then
-        echo "2) Frontends"
-        echo "3) VR"
-        echo "4) Update VPinOS"
-        echo "5) Testing"
-        echo "6) Tools"
+        echo "5) Update VPinOS"
     else
-        echo "2) Testing"
-        echo "3) VR"
-        echo "4) Install VPinOS"
-        echo "5) Tools"
+        echo "5) Install VPinOS"
     fi
     echo "q) Quit to shell"
     echo "s) Shutdown"
@@ -635,9 +776,10 @@ while true; do
 
     case "$choice" in
         1) setup_submenu ;;
-        2) if is_installed; then frontends_submenu; else testing_submenu; fi ;;
-        3) vr_submenu ;;
-        4)
+        2) frontends_submenu ;;
+        3) tools_submenu ;;
+        4) testing_submenu ;;
+        5)
             if is_installed; then
                 action_update
                 # The update may have replaced this script (vpinos-core);
@@ -648,8 +790,6 @@ while true; do
                 action_install
             fi
             ;;
-        5) if is_installed; then testing_submenu; else tools_submenu; fi ;;
-        6) if is_installed; then tools_submenu; else invalid; fi ;;
         q|Q) break ;;
         s|S)
             if confirm "Shut down now?"; then

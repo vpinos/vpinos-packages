@@ -37,7 +37,7 @@ for round in 1 2; do
     echo "Updating package lists..."
     apt-get update || {
         log "apt-get update failed (round $round)"
-        echo "apt-get update failed -- is the network up? (Setup > Network Settings)"
+        echo "apt-get update failed -- is the network up? (Setup/Configuration > VPinOS > Network Settings)"
         exit 1
     }
 

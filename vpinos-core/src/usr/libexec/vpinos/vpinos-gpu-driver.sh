@@ -61,7 +61,7 @@ unbind_fbcon() {
 # every cabinet ran until core 1.1.26.
 #
 # 0 when nouveau is loaded, i.e. a live nouveau -> nvidia switch
-# (Setup > GPU Driver, vpinos-console-restart.sh). There the fbdev
+# (Setup/Configuration > VPinOS > GPU Driver, vpinos-console-restart.sh). There the fbdev
 # console takeover hangs modprobe forever inside nvkms ("Idling display
 # engine timed out", nvidia_drm stuck in "Loading", only a power cycle
 # recovers). Confirmed on a GTX 1080 with 580.196.07: fbdev=1 hung

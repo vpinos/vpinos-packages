@@ -10,7 +10,7 @@ through apt instead of a reinstall.
 | `vpinos-platform` | The apt pins that hold the kernel, Mesa, firmware and NVIDIA driver in place (frozen backports snapshot, exact NVIDIA version), plus on amd64 the NVIDIA modprobe settings. No version-locked dependencies (see [Upgrading the kernel or NVIDIA driver](#upgrading-the-kernel-or-nvidia-driver)) |
 | `vpinos-kernel` | The exact kernel, plus on amd64 both sets of NVIDIA modules built for it |
 | `vpinos-nvidia-modules-<kernel>` | amd64 only: the open NVIDIA kernel modules prebuilt for exactly that kernel, holding the NVIDIA userspace at exactly the same version. VPinOS installations never need DKMS or a compiler |
-| `vpinos-nvidia-legacy` | amd64 only: NVIDIA's 580 driver userspace for Maxwell, Pascal and Volta (GTX 750 to 10-series, Titan V), from NVIDIA's `.run` installer (`NVIDIA_LEGACY_*` in `versions.env`). Installed side by side under `/usr/lib/vpinos/nvidia-legacy`, so it never touches the system's NVIDIA libraries; used only when Setup > GPU Driver is NVIDIA legacy |
+| `vpinos-nvidia-legacy` | amd64 only: NVIDIA's 580 driver userspace for Maxwell, Pascal and Volta (GTX 750 to 10-series, Titan V), from NVIDIA's `.run` installer (`NVIDIA_LEGACY_*` in `versions.env`). Installed side by side under `/usr/lib/vpinos/nvidia-legacy`, so it never touches the system's NVIDIA libraries; used only when Setup/Configuration > VPinOS > GPU Driver is NVIDIA legacy |
 | `vpinos-nvidia-legacy-modules-<kernel>` | amd64 only: the closed 580 kernel modules prebuilt for exactly that kernel, under `/usr/lib/vpinos/nvidia-legacy/modules/<kernel>/` (outside `/lib/modules`, so nothing loads them unless the legacy driver is chosen) |
 
 Packages are built here, released as GitHub releases, and published by
@@ -252,7 +252,7 @@ versions and how to test, is in the VPinOS repo's
    fails** (options: a newer 580.x, hold the kernel, or ship without legacy
    modules for that kernel; see the skill).
 4. **Test** on a test machine (`sudo apt install ./…deb`, reboot, check
-   Setup → GPU Driver through all three choices) or in a local ISO.
+   Setup/Configuration → VPinOS → GPU Driver through all three choices) or in a local ISO.
 5. **Mirror into the ISO repo:** copy `vpinos-platform/apt/*` to
    `~/repos/vpinos/vpinos/config/archives/` and set the kernel in
    `config/package-lists/vpinos.list.chroot`. The ISO build refuses to run if

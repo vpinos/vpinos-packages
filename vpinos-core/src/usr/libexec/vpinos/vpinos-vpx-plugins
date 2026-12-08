@@ -1,5 +1,5 @@
 #!/bin/sh
-# The user side of Setup > VPX Addon Plugins: puts installed plugin
+# The user side of Setup/Configuration > VPX > VPX Addon Plugins: puts installed plugin
 # packages where VPX loads them, and turns them on or off in
 # VPinballX.ini. Runs as the user (never root, or the copies would belong
 # to root); the apt side is vpinos-vpx-plugin-setup.sh. Design:

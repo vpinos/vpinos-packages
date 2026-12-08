@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs VPX Editor on demand -- called via `sudo` from vpinos-menu's
-# Tools > VPX Editor when it isn't installed yet. Not in the ISO and not
+# Tools > VPX > VPX Editor when it isn't installed yet. Not in the ISO and not
 # a vpinos-core dependency: it's ~530 MB to download (~900 MB
 # installed), only some cabinet builders want a table editor on the
 # cabinet itself, and upstream only builds it for amd64 (vpinos-core is
@@ -41,7 +41,7 @@ case "$1" in
         echo "Updating package lists..."
         apt-get update || {
             log "apt-get update failed"
-            echo "apt-get update failed -- is the network up? (Setup > Network Settings)"
+            echo "apt-get update failed -- is the network up? (Setup/Configuration > VPinOS > Network Settings)"
             exit 1
         }
 

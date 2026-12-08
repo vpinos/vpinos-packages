@@ -1,6 +1,6 @@
 #!/bin/sh
 # Joins or leaves the VPinFE beta -- called via `sudo` from vpinos-menu's
-# Setup > VPinFE 3.0 Beta. VPinFE betas are published to the apt repo's
+# Setup/Configuration > Beta Channel > VPinFE 3.0 Beta. VPinFE betas are published to the apt repo's
 # beta channel (the apt-beta release of github.com/vpinos/deb-repo, signed
 # with the same key as the stable channel), which only a cabinet that
 # joined has as a source. A beta's version (3.0.0~beta.4-1) is higher than
@@ -40,7 +40,7 @@ case "$1" in
     join)
         log "join started ($(dpkg --print-architecture), vpinfe $(vpinfe_version))"
         cat >"$SOURCE" <<'EOF'
-# VPinOS beta channel -- written by Setup > VPinFE 3.0 Beta (Join), removed
+# VPinOS beta channel -- written by Setup/Configuration > Beta Channel > VPinFE 3.0 Beta (Join), removed
 # by Leave. Only beta builds are here; everything else still comes from
 # vpinos.list. Same signing key.
 deb [signed-by=/etc/apt/keyrings/vpinos.asc] https://github.com/vpinos/deb-repo/releases/download/apt-beta ./
@@ -50,7 +50,7 @@ EOF
         if ! apt-get update; then
             rm -f "$SOURCE"
             log "apt-get update failed"
-            echo "apt-get update failed -- is the network up? (Setup > Network Settings)"
+            echo "apt-get update failed -- is the network up? (Setup/Configuration > VPinOS > Network Settings)"
             exit 1
         fi
 
@@ -81,10 +81,10 @@ EOF
         echo "Next:"
         echo " 1. Start VPinFE once. It converts your settings to 3.0 and downloads"
         echo "    the 3.0 version of the Revolution theme (needs internet)."
-        echo " 2. With more than one screen, open Setup > VPinOS Configuration and"
+        echo " 2. With more than one screen, open Setup/Configuration > VPinOS > VPinOS Configuration and"
         echo "    Save, so VPinFE's windows go to the right screens."
         echo
-        echo "Update VPinOS keeps you on the newest beta. Setup > VPinFE 3.0 Beta >"
+        echo "Update VPinOS keeps you on the newest beta. Setup/Configuration > Beta Channel > VPinFE 3.0 Beta >"
         echo "Leave goes back to VPinFE 2.x."
         ;;
     leave)
@@ -94,7 +94,7 @@ EOF
         echo "Updating package lists..."
         if ! apt-get update; then
             log "apt-get update failed"
-            echo "apt-get update failed -- is the network up? (Setup > Network Settings)"
+            echo "apt-get update failed -- is the network up? (Setup/Configuration > VPinOS > Network Settings)"
             echo "The beta source is already removed: run Leave again once the network is up."
             exit 1
         fi

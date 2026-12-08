@@ -138,7 +138,7 @@ check() {
     [ "$(cat /etc/vpinos/gpu-driver 2>/dev/null)" = nvidia ] || return 0
     rc=0
     if ! is_installed libcuda1 || ! is_installed libnvidia-encode1; then
-        echo "NVENC libraries (libcuda1/libnvidia-encode1) aren't installed -- run VR > Setup > Install VR components."
+        echo "NVENC libraries (libcuda1/libnvidia-encode1) aren't installed -- run Setup/Configuration > VPX > VR > Setup > Install VR components."
         rc=1
     fi
     if ! lsmod | grep -q '^nvidia_uvm '; then

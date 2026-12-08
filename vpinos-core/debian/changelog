@@ -1,3 +1,23 @@
+vpinos-core (1.1.40) trixie; urgency=medium
+
+  * The menu is reorganized. The main menu is now Setup/Configuration,
+    Frontends, Tools, Testing and Update VPinOS (Install VPinOS on the
+    live USB), and Setup/Configuration, Testing and Tools are split into
+    groups:
+    - Setup/Configuration (was Setup) > VPinOS: Console Rotation, GPU
+      Driver, VPinOS Configuration, Network Settings and Boot on startup.
+    - Setup/Configuration > VPX: VPXConfig, VPX Addon Plugins and VR. VR
+      is no longer on the main menu.
+    - Setup/Configuration > VPinFE: VPinFE Map Controls.
+    - Setup/Configuration > Beta Channel: VPinFE 3.0 Beta.
+    - Testing > VPX Tables: Example Table, SSF Speaker Test and DOF Test.
+    - Tools > System: System Info (Debug) and Reset Saved Settings. Tools
+      > VPX: VPX Editor and vpxtool. Tools > DOF: Pinscape-Cross.
+  * Frontends (VPinFE and the VPX Mini-Frontend) is now on the live USB's
+    main menu too, and VPinFE is no longer in Testing.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 08 Dec 2026 12:51:33 -0600
+
 vpinos-core (1.1.39) trixie; urgency=medium
 
   * The volume keys on multimedia keyboards (speaker up, down and mute)

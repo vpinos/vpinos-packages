@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Pinscape-Cross on demand -- called via `sudo` from vpinos-menu's
-# Tools > Pinscape-Cross when it isn't installed yet. Not in the ISO and
+# Tools > DOF > Pinscape-Cross when it isn't installed yet. Not in the ISO and
 # not a vpinos-core dependency, same as VPX Editor: it's the configuration
 # and firmware tool for a Pinscape Pico controller board, which only some
 # cabinets have, and upstream only builds a .deb for amd64 (vpinos-core is
@@ -44,7 +44,7 @@ case "$1" in
         echo "Updating package lists..."
         apt-get update || {
             log "apt-get update failed"
-            echo "apt-get update failed -- is the network up? (Setup > Network Settings)"
+            echo "apt-get update failed -- is the network up? (Setup/Configuration > VPinOS > Network Settings)"
             exit 1
         }
 

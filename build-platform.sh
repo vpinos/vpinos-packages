@@ -278,7 +278,7 @@ Description: NVIDIA legacy driver $V userspace (VPinOS, Maxwell/Pascal/Volta)
  The OpenGL, EGL, GLES and Vulkan libraries and nvidia-smi from NVIDIA
  $V, the last driver branch for GTX 750 to 10-series and Titan V cards.
  Installed under $L only, beside the current NVIDIA driver; a session
- uses it only when Setup > GPU Driver is set to NVIDIA legacy.
+ uses it only when Setup/Configuration > VPinOS > GPU Driver is set to NVIDIA legacy.
  Unmodified files from NVIDIA-Linux-x86_64-$V.run.
 EOF
 dpkg-deb --root-owner-group -Zxz --build "$st" "$out/${LEGPKG}_${LEGVER}_amd64.deb" >/dev/null
@@ -304,7 +304,7 @@ Description: NVIDIA legacy $V kernel modules for Linux $KABI (VPinOS)
  The closed NVIDIA kernel modules (nvidia, nvidia-modeset, nvidia-drm,
  nvidia-uvm) from NVIDIA $V, the last branch for Maxwell, Pascal and
  Volta cards, prebuilt for exactly linux-image-$KABI $kver. Installed
- under $L/modules, outside /lib/modules, and loaded only when Setup > GPU
+ under $L/modules, outside /lib/modules, and loaded only when Setup/Configuration > VPinOS > GPU
  Driver is set to NVIDIA legacy.
 EOF
 dpkg-deb --root-owner-group -Zxz --build "$st" "$out/${LEGMODPKG}_${LEGMODVER}_amd64.deb" >/dev/null

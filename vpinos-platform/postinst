@@ -21,7 +21,7 @@ case "$1" in
             # Same files, names and content the ISO's NVIDIA hook always
             # wrote (real-hardware fixes, see the audit script):
             #   vpinos-nvidia-no-autoload.conf  `blacklist nvidia` -- the
-            #     driver is opt-in per cabinet (Setup > GPU Driver);
+            #     driver is opt-in per cabinet (Setup/Configuration > VPinOS > GPU Driver);
             #     vpinos-gpu-driver.sh loads it by name when chosen.
             #   nvidia-wayland.conf  `options nvidia-drm modeset=1 fbdev=1` --
             #     Hyprland needs DRM KMS from the NVIDIA driver. fbdev=1
