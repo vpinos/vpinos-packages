@@ -276,6 +276,54 @@ action_vpxconfig() {
     launch vpxconfig /usr/bin/vpxconfig --open-chrome
 }
 
+# Setup/Configuration > VPX > Capture Media: vpinos-capture-media records
+# every table's attract mode as frontend media (a video and a still for
+# each screen VPinballX.ini has turned on, at that screen's size) into
+# the table's medias/ folder. $1: missing (only what a table doesn't
+# have yet) or all (everything again; the menus ask first). The whole
+# batch is one Hyprland session: the script is vpinos-launch's
+# "vpinball" client (plugins synced, kiosk mode, Table Screen Rotation
+# left to VPX) and starts VPX itself, once per table and kind.
+action_capture_media() {
+    mode=${1:-missing}
+    log "selected setup/vpx/capture-media $mode"
+    # shellcheck disable=SC2046
+    set -- $(/usr/libexec/vpinos/vpinos-capture-media status 2>/dev/null)
+    tables=${1:-0}
+    missing=${2:-0}
+    if [ "$tables" = 0 ]; then
+        echo "No tables found in $HOME/tables."
+        pause
+        return
+    fi
+    if [ "$mode" = missing ] && [ "$missing" = 0 ]; then
+        echo "All $tables tables already have their media."
+        pause
+        return
+    fi
+    if [ "$mode" = all ]; then
+        echo "Capturing everything again for $tables tables."
+    else
+        echo "Capturing the missing media of $missing of $tables tables."
+    fi
+    echo
+    echo "Each table plays its attract mode for a minute or two; the"
+    echo "playfield screen shows the progress. Exit Game (Esc) there"
+    echo "stops the whole run. Files it replaces are kept in each"
+    echo "table's medias.replaced/ folder."
+    echo
+    printf "Press Enter to start, or q and Enter to go back: "
+    read -r answer
+    case "$answer" in
+        q|Q) return ;;
+    esac
+    launch vpinball /usr/libexec/vpinos/vpinos-capture-media run "$mode"
+    clear
+    /usr/libexec/vpinos/vpinos-capture-media summary
+    echo
+    pause
+}
+
 # --gamepadtest: vpinfe's own controller-mapping mode. Routed through
 # vpinos-launch the same as plain vpinfe -- still a real Wayland client
 # needing Hyprland up, just given an extra flag. Distinct client_name for

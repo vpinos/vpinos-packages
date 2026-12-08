@@ -1,0 +1,586 @@
+#!/usr/bin/python3 -B
+"""Setup/Configuration > VPX > Capture Media: records each table's
+attract mode as frontend media, with Visual Pinball's own capture
+(VPinballX_BGFX -CaptureAttract <spec.json>, see the vpinball fork's
+docs/Command Line.md, "Capture specification").
+
+For every table under ~/tables (<folder>/<table>.vpx or one folder
+deeper, skipping folders whose name starts with "_"), and for every
+screen VPinballX.ini has turned on (the Playfield always, the Backglass,
+ScoreView and Topper when their Output isn't 0), it makes:
+
+  medias/(Playfield) <table>.f4v    a video of the attract mode
+  medias/(Playfield) <table>.webp   a still
+
+and the same for (Backglass), (ScoreView) and (Topper): the names Visual
+Pinball's frontend reads (VPX docs/FileLayout.md). Each is captured at
+the size the screen really runs at: the spec gives no width/height, so
+VPX captures the playfield at its window's size and the other screens at
+VPinballX.ini's size for them. The view (desktop, cabinet, full single
+screen) is VPinballX.ini's BGSet.
+
+  vpinos-capture-media status
+      prints "<tables> <tables with something missing>"
+  vpinos-capture-media run missing|all [<filter>...]
+      missing: only what a table doesn't have yet (any video file
+      counts as its video, any image as its still); all: everything,
+      again. <filter>: only tables whose path contains one of them.
+  vpinos-capture-media summary
+      prints the last run's summary
+
+`run` is vpinos-launch's client (vpinos-menu-actions capture-media), so
+Hyprland starts once for the whole batch and VPX runs inside it once per
+table and kind. The playfield screen shows VPX's capture progress; Exit
+Game (Esc) there cancels the table and stops the batch.
+
+A new file goes in only when its capture worked: it's made in a staging
+folder (medias/.vpinos-capture/, VPX's intermediate frames go there
+too), and the file it replaces, and any other video (or image) of the
+same type, are moved to <table folder>/medias.replaced/ first, never
+deleted.
+
+Each table's record (medias/vpinos.state, JSON keyed by the table's file
+name, so it moves with the table) holds what its media was made from: the table file and the .directb2s
+files next to it (modification time and size). When either changes,
+`missing` recaptures all of that table's media, as `all` would. A table
+`missing` finds already complete, with no record yet, gets one then, so
+a later change is noticed too. The record is only written once every
+capture of the table worked, so a failed one is tried again next time.
+
+A screen the table draws nothing on (no backglass, no DMD): VPX skips
+it (skipEmptyAncillaryDisplays: no plugin drew anything there during the
+whole capture), writes no file, and leaves it out of its "done" event.
+The record keeps those screens, so `missing` doesn't reload the table
+every time to find the screen still empty, until the .vpx or .directb2s
+changes.
+
+Runs as the user. Logs to /var/log/vpinos-menu.log.
+"""
+
+import glob
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+TABLES = os.path.expanduser("~/tables")
+VPX_BINARY = "/opt/vpinball/VPinballX_BGFX"
+PREFDIR = "/usr/libexec/vpinos/vpinos-vpx-prefdir"
+MENU_LOG = "/var/log/vpinos-menu.log"
+STATE = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+    "vpinos", "capture-media")
+STATE_FILE = "vpinos.state"
+SUMMARY = os.path.join(STATE, "last-run.txt")
+STAGING = ".vpinos-capture"
+
+# (spec id, media type, VPinballX.ini key that turns the screen on)
+DISPLAYS = [
+    ("playfield", "Playfield", None),
+    ("backglass", "Backglass", "BackglassOutput"),
+    ("scoreview", "ScoreView", "ScoreViewOutput"),
+    ("topper", "Topper", "TopperOutput"),
+]
+
+# What already counts as a table's video or still for `missing`.
+VIDEO_EXT = (".f4v", ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv")
+IMAGE_EXT = (".webp", ".png", ".jpg", ".jpeg", ".gif", ".apng", ".bmp")
+
+KINDS = {
+    # kind: (spec mode, file extension, what counts as one already, timeout)
+    # A 4K playfield's 900 frames take a while to render and encode.
+    "video": ("video", ".f4v", VIDEO_EXT, 900),
+    "still": ("still", ".webp", IMAGE_EXT, 300),
+}
+
+BGSET_VIEW = {"0": "desktop", "1": "cabinet", "2": "fullSingleScreen"}
+
+SCRIPT_ERROR = re.compile(r"(Runtime|Compile) error on line")
+
+
+def log(text):
+    try:
+        with open(MENU_LOG, "a") as f:
+            f.write("%s: vpinos-capture-media: %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), text))
+    except OSError:
+        pass
+
+
+# --- VPinballX.ini ----------------------------------------------------------
+
+def prefdir():
+    try:
+        return subprocess.run([PREFDIR], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def ini_values():
+    """Every key in VPinballX.ini, lowercased, first one wins: these
+    names are unique across its sections, and vpinos-config reads and
+    writes them the same way (set_ini_value)."""
+    values = {}
+    try:
+        with open(os.path.join(prefdir(), "VPinballX.ini"), errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line[0] in ";#[" or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                values.setdefault(key.strip().lower(), value.strip())
+    except OSError:
+        pass
+    return values
+
+
+def screens(values):
+    """The (spec id, media type) of every screen that's turned on."""
+    out = []
+    for display, media_type, key in DISPLAYS:
+        if key is None or values.get(key.lower(), "0") not in ("", "0"):
+            out.append((display, media_type))
+    return out
+
+
+# --- Tables and their media ---------------------------------------------------
+
+def find_tables(only=()):
+    """Table files under ~/tables, one or two folders deep. A .vpz (the
+    expanded format, a folder or a file) counts too; a .vpx wins over a
+    .vpz with the same name in the same folder."""
+    found = {}
+    root = glob.escape(TABLES)
+    for pattern in ("*/*", "*/*/*"):
+        for path in glob.glob(os.path.join(root, pattern)):
+            stem, ext = os.path.splitext(os.path.basename(path))
+            ext = ext.lower()
+            if ext not in (".vpx", ".vpz"):
+                continue
+            folder = os.path.dirname(path)
+            rel = os.path.relpath(folder, TABLES).split(os.sep)
+            if any(p.startswith("_") or p.lower().endswith(".vpz") or p == STAGING for p in rel):
+                continue
+            key = (folder, stem.lower())
+            if key not in found or ext == ".vpx":
+                found[key] = path
+    tables = sorted(found.values(), key=str.lower)
+    if only:
+        tables = [t for t in tables if any(o.lower() in t.lower() for o in only)]
+    return tables
+
+
+def existing(medias, media_type, stem, exts):
+    """The non-empty files in medias/ that are this table's media of
+    this type and kind. Names match case-insensitively, as in VPX."""
+    prefix = ("(%s) %s." % (media_type, stem)).lower()
+    out = []
+    try:
+        names = os.listdir(medias)
+    except OSError:
+        return out
+    for name in names:
+        low = name.lower()
+        if low.startswith(prefix) and os.path.splitext(low)[1] in exts:
+            path = os.path.join(medias, name)
+            try:
+                if os.path.isfile(path) and os.path.getsize(path) > 0:
+                    out.append(path)
+            except OSError:
+                pass
+    return out
+
+
+def sources(table):
+    """What a table's media is made from: the table file (a .vpz folder:
+    everything in it) and every .directb2s in its folder, each as
+    [modification time in ns, size]."""
+    out = {}
+
+    def add(path, name):
+        try:
+            st = os.stat(path)
+            out[name] = [st.st_mtime_ns, st.st_size]
+        except OSError:
+            pass
+
+    if os.path.isdir(table):
+        newest, total = 0, 0
+        for dirpath, _, names in os.walk(table):
+            for name in names:
+                try:
+                    st = os.stat(os.path.join(dirpath, name))
+                except OSError:
+                    continue
+                newest, total = max(newest, st.st_mtime_ns), total + st.st_size
+        out[os.path.basename(table)] = [newest, total]
+    else:
+        add(table, os.path.basename(table))
+    folder = os.path.dirname(table)
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        names = []
+    for name in names:
+        if name.lower().endswith(".directb2s"):
+            add(os.path.join(folder, name), name)
+    return out
+
+
+def state_path(table):
+    return os.path.join(os.path.dirname(table), "medias", STATE_FILE)
+
+
+def read_state(table):
+    """This table's record from medias/vpinos.state, or None."""
+    try:
+        with open(state_path(table)) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    entry = data.get(os.path.basename(table)) if isinstance(data, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def write_state(table, entry):
+    """Sets this table's record, keeping any other table's in the same
+    file."""
+    path = state_path(table)
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data[os.path.basename(table)] = entry
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+    except OSError as e:
+        log("couldn't save %s: %s" % (path, e))
+
+
+def plan(table, displays, mode, entry):
+    """(todo, effective mode, its sources): todo is {kind: [(display,
+    media type), ...]} still to capture. A table whose .vpx or
+    .directb2s changed since its record is captured as `all`."""
+    folder = os.path.dirname(table)
+    stem = os.path.splitext(os.path.basename(table))[0]
+    medias = os.path.join(folder, "medias")
+    now = sources(table)
+    if mode == "missing" and entry is not None and entry.get("sources") != now:
+        mode = "changed"
+    skip = set(entry.get("empty", [])) if mode == "missing" and entry else set()
+    todo = {}
+    for kind, (_, _, exts, _) in KINDS.items():
+        wanted = [
+            (display, media_type) for display, media_type in displays
+            if display not in skip
+            and (mode != "missing" or not existing(medias, media_type, stem, exts))
+        ]
+        if wanted:
+            todo[kind] = wanted
+    return todo, mode, now
+
+
+# --- One capture --------------------------------------------------------------
+
+class Stop(Exception):
+    pass
+
+
+current = {"proc": None}
+
+
+def kill_group(proc):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            return
+        try:
+            proc.wait(timeout=15)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def log_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return -1
+
+
+def script_error_since(path, offset):
+    """Whether VPX logged a table script error after offset (or in the
+    whole file, if it was started over)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell() < offset or offset < 0:
+                offset = 0
+            f.seek(offset)
+            text = f.read().decode(errors="replace")
+    except OSError:
+        return False
+    return bool(SCRIPT_ERROR.search(text))
+
+
+def capture(table, kind, wanted, staging, view):
+    """Runs one VPX capture. Returns (status, made, empty): status is ok,
+    failed: <why>, timeout or cancelled; made the (display, media type,
+    staged file) VPX wrote; empty the displays it skipped because the
+    table drew nothing there."""
+    spec_mode, ext, _, timeout = KINDS[kind]
+    stem = os.path.splitext(os.path.basename(table))[0]
+    files = {display: os.path.join(staging, "(%s) %s%s" % (media_type, stem, ext))
+             for display, media_type in wanted}
+    spec = {
+        "version": 1,
+        "table": table,
+        "mode": spec_mode,
+        "startupWaitSeconds": 30,
+        "playfieldViewMode": view,
+        # The playfield window shows VPX's capture progress (the capture
+        # itself is rendered offscreen), with Exit Game to cancel.
+        "hide": False,
+        "skipEmptyAncillaryDisplays": True,
+        "progressEvents": True,
+        "workDir": os.path.join(staging, "frames"),
+        "video": {
+            "fps": 30,
+            "maxFrames": 900,
+            "trimToLoop": True,
+            "output": "f4v",
+            "crf": 20,
+            "preset": "medium",
+        },
+        # No width/height: each screen at the size it runs at.
+        "displays": [{"id": display, "file": files[display]} for display, _ in wanted],
+    }
+    spec_path = os.path.join(staging, "capture-spec.json")
+    with open(spec_path, "w") as f:
+        json.dump(spec, f, indent=1)
+
+    vpx_log = os.path.join(prefdir(), "vpinball.log")
+    offset = log_size(vpx_log)
+    events = []
+
+    proc = subprocess.Popen(
+        [VPX_BINARY, "-CaptureAttract", spec_path],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    current["proc"] = proc
+
+    def read():
+        for raw in proc.stdout:
+            line = raw.decode(errors="replace").strip()
+            if line.startswith("VPXCAPTURE "):
+                try:
+                    events.append(json.loads(line[len("VPXCAPTURE "):]))
+                except ValueError:
+                    pass
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        rc = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_group(proc)
+        reader.join(timeout=5)
+        current["proc"] = None
+        return "timeout", [], []
+    reader.join(timeout=5)
+    current["proc"] = None
+
+    final = next((e for e in reversed(events) if e.get("event") in ("done", "error")), None)
+    made = []
+    if final and final.get("event") == "done":
+        for display, media_type in wanted:
+            path = files[display]
+            if os.path.isfile(path) and os.path.getsize(path) > 0:
+                made.append((display, media_type, path))
+        reported = {o.get("display") for o in final.get("outputs", [])}
+        empty = [d for d, _ in wanted if d != "playfield" and d not in reported]
+        if not made and not empty:
+            return "failed: no files written", [], []
+        return "ok", made, empty
+
+    message = (final or {}).get("message", "")
+    if final is None:
+        return "failed: VPX exited %d without a result" % rc, [], []
+    # Exit Game on the progress screen and a table script error both end
+    # with the generic "Capture failed": VPX's log tells them apart.
+    if message == "Capture failed":
+        if script_error_since(vpx_log, offset):
+            return "failed: table script error (see vpinball.log)", [], []
+        return "cancelled", [], []
+    return "failed: " + (message or "exit %d" % rc), [], []
+
+
+def install(table, media_type, kind, staged):
+    """Moves the new file into medias/, and whatever it replaces (any
+    file of the same type and kind) to medias.replaced/ first."""
+    folder = os.path.dirname(table)
+    stem = os.path.splitext(os.path.basename(table))[0]
+    medias = os.path.join(folder, "medias")
+    target = os.path.join(medias, os.path.basename(staged))
+    for old in existing(medias, media_type, stem, KINDS[kind][2]) + ([target] if os.path.lexists(target) else []):
+        if not os.path.lexists(old):
+            continue
+        replaced = os.path.join(folder, "medias.replaced")
+        os.makedirs(replaced, exist_ok=True)
+        os.replace(old, os.path.join(replaced, os.path.basename(old)))
+    os.replace(staged, target)
+
+
+# --- Commands -----------------------------------------------------------------
+
+def cmd_status():
+    displays = screens(ini_values())
+    tables = find_tables()
+    missing = sum(1 for t in tables if plan(t, displays, "missing", read_state(t))[0])
+    print(len(tables), missing)
+    return 0
+
+
+def cmd_summary():
+    try:
+        with open(SUMMARY) as f:
+            sys.stdout.write(f.read())
+        return 0
+    except OSError:
+        print("Capture Media hasn't run yet.")
+        return 1
+
+
+def cmd_run(mode, only):
+    values = ini_values()
+    displays = screens(values)
+    view = BGSET_VIEW.get(values.get("bgset", ""), "default")
+    tables = find_tables(only)
+    record = {t: read_state(t) for t in tables}
+    todo = []
+    for table in tables:
+        kinds, how, now = plan(table, displays, mode, record[table])
+        if kinds:
+            todo.append((table, kinds, how, now))
+        elif record[table] is None:
+            # Complete already: start its record, so a change is noticed.
+            record[table] = {"sources": now, "empty": []}
+            write_state(table, record[table])
+    changed = sum(1 for _, _, how, _ in todo if how == "changed")
+
+    def stop(signum, frame):
+        raise Stop()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+
+    log("START %s: %d of %d tables (%d changed), screens %s, view %s" % (
+        mode, len(todo), len(tables), changed, ",".join(d for d, _ in displays), view))
+    started = time.time()
+    made_count = 0
+    failures = []
+    status_all = "done"
+    try:
+        for index, (table, kinds, how, now) in enumerate(todo, 1):
+            rel = os.path.relpath(table, TABLES)
+            old = record[table] or {}
+            empty = set(old.get("empty", [])) if how == "missing" else set()
+            all_ok = True
+            staging = os.path.join(os.path.dirname(table), "medias", STAGING)
+            shutil.rmtree(staging, ignore_errors=True)
+            os.makedirs(staging, exist_ok=True)
+            try:
+                for kind, wanted in kinds.items():
+                    t0 = time.time()
+                    status, made, skipped = capture(table, kind, wanted, staging, view)
+                    for display, media_type, staged in made:
+                        try:
+                            install(table, media_type, kind, staged)
+                            made_count += 1
+                        except OSError as e:
+                            status = "failed: couldn't move %s into medias/: %s" % (os.path.basename(staged), e)
+                    if status == "ok":
+                        # Only what this run asked for is news: a screen it
+                        # drew comes off the empty list, one it skipped goes on.
+                        empty = (empty - {d for d, _ in wanted}) | set(skipped)
+                    else:
+                        all_ok = False
+                    log("%d/%d %s %s %s %ds [made: %s] [empty: %s] %s" % (
+                        index, len(todo), how, kind, status, int(time.time() - t0),
+                        ",".join(d for d, _, _ in made) or "-", ",".join(skipped) or "-", rel))
+                    if status == "cancelled":
+                        raise Stop()
+                    if status != "ok":
+                        failures.append("%s (%s): %s" % (rel, kind, status))
+                    time.sleep(2)
+                # Only a table that came out complete gets its record (the
+                # sources as they were when its capture started), so a
+                # failed or half-done one is done again next time.
+                if all_ok:
+                    record[table] = {"sources": now, "empty": sorted(empty)}
+                    write_state(table, record[table])
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
+    except Stop:
+        status_all = "stopped"
+        if current["proc"] is not None:
+            kill_group(current["proc"])
+
+    minutes = int(time.time() - started + 30) // 60
+    lines = [
+        "Capture Media (%s): %s, %s." % (
+            "everything" if mode == "all" else "missing only",
+            "finished" if status_all == "done" else "stopped",
+            time.strftime("%Y-%m-%d %H:%M")),
+        "",
+        "Tables: %d checked, %d needed media (%d of them recaptured because the .vpx or .directb2s changed)."
+        % (len(tables), len(todo), changed),
+        "Screens: %s." % ", ".join(t for _, t in displays),
+        "Files made: %d, in %d minute%s." % (made_count, minutes, "" if minutes == 1 else "s"),
+    ]
+    if failures:
+        lines += ["", "Didn't work (%d):" % len(failures)] + ["  " + f for f in failures]
+    no_content = [
+        "  %s: %s" % (os.path.relpath(t, TABLES), ", ".join(e["empty"]))
+        for t, e in sorted(record.items())
+        if e and e.get("empty")
+    ]
+    if no_content:
+        lines += ["", "Screens these tables draw nothing on (not captured):"] + no_content
+    lines += ["", "Replaced files are in each table's medias.replaced/ folder."]
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        with open(SUMMARY, "w") as f:
+            f.write("\n".join(lines) + "\n")
+    except OSError as e:
+        log("couldn't write %s: %s" % (SUMMARY, e))
+    log("%s: %d files, %d failed" % (status_all.upper(), made_count, len(failures)))
+    return 0
+
+
+def main(argv):
+    if len(argv) >= 1 and argv[0] == "status":
+        return cmd_status()
+    if len(argv) >= 1 and argv[0] == "summary":
+        return cmd_summary()
+    if len(argv) >= 2 and argv[0] == "run" and argv[1] in ("missing", "all"):
+        return cmd_run(argv[1], argv[2:])
+    print("usage: vpinos-capture-media status | summary | run missing|all [<filter>...]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

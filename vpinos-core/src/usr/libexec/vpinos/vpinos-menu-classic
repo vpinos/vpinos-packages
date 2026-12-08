@@ -275,6 +275,7 @@ setup_vpx_submenu() {
         echo "1) VPXConfig (Advanced VPinball Configuration)"
         echo "2) VPX Addon Plugins"
         echo "3) VR"
+        echo "4) Capture Media"
         echo "q) Back"
         echo "=============================="
         choose
@@ -282,6 +283,43 @@ setup_vpx_submenu() {
             1) action_vpxconfig ;;
             2) vpx_plugins_submenu ;;
             3) vr_submenu ;;
+            4) capture_media_submenu ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+# Setup/Configuration > VPX > Capture Media: only what's missing, or
+# everything again (asked first), the same as the Textual menu's.
+capture_media_submenu() {
+    while true; do
+        # shellcheck disable=SC2046
+        set -- $(/usr/libexec/vpinos/vpinos-capture-media status 2>/dev/null)
+        tables=${1:-0}
+        missing=${2:-0}
+        clear
+        print_logo
+        echo "        Capture Media"
+        echo "=============================="
+        echo "Records each table's attract mode as a video and a still"
+        echo "for every screen in use, at that screen's resolution."
+        echo
+        echo "1) Capture missing media: $missing of $tables tables"
+        echo "2) Recapture everything: $tables tables"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) clear; action_capture_media missing ;;
+            2)
+                printf "Capture every table's media again? The current files are moved to medias.replaced/. [y/N]: "
+                read -r confirm
+                case "$confirm" in
+                    y|Y) clear; action_capture_media all ;;
+                    *) log "selected setup/vpx/capture-media all, cancelled" ;;
+                esac
+                ;;
             q|Q) return ;;
             *) invalid ;;
         esac

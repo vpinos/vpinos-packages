@@ -224,6 +224,18 @@ def dof_test_table_state() -> str:
     return "not installed"
 
 
+CAPTURE_MEDIA = "/usr/libexec/vpinos/vpinos-capture-media"
+
+
+def capture_media_status() -> tuple[int, int]:
+    """(tables, tables missing some media), from vpinos-capture-media."""
+    parts = output(CAPTURE_MEDIA, "status").split()
+    try:
+        return int(parts[0]), int(parts[1])
+    except (IndexError, ValueError):
+        return 0, 0
+
+
 VPX_PLUGINS = "/usr/libexec/vpinos/vpinos-vpx-plugins"
 VPX_PLUGIN_CATALOG = "/usr/share/vpinos/vpx-plugins"
 
@@ -637,7 +649,7 @@ class SetupScreen(MenuScreen):
             Item("1", "VPinOS", self.open(SetupVpinosScreen),
                  help="Screens, console rotation, GPU driver, network, what starts at boot."),
             Item("2", "VPX", self.open(SetupVpxScreen),
-                 help="Visual Pinball: VPXConfig, the optional addon plugins, VR."),
+                 help="Visual Pinball: VPXConfig, the optional addon plugins, VR, Capture Media."),
             Item("3", "VPinFE", self.open(SetupVpinfeScreen),
                  help="VPinFE's button and controller mapping."),
             Item("4", "Beta Channel", self.open(SetupBetaScreen),
@@ -688,9 +700,44 @@ class SetupVpxScreen(MenuScreen):
             Item("2", "VPX Addon Plugins", self.open(VpxPluginsScreen),
                  help="Optional Visual Pinball plugins, such as the QR scanner plugin."),
             Item("3", "VR", self.open(VrScreen), help="Play in a VR headset over WiVRn."),
+            Item("4", "Capture Media", self.open(CaptureMediaScreen),
+                 help="Record each table's attract mode as frontend videos and stills."),
             SEPARATOR,
             self.back_item(),
         ]
+
+
+class CaptureMediaScreen(MenuScreen):
+    """Setup/Configuration > VPX > Capture Media (vpinos-capture-media):
+    only what's missing, or everything again (asked first). Both run in
+    the terminal (action capture-media), which says what it will do and
+    shows the summary afterwards."""
+
+    title_text = "Capture Media"
+    info_text = ("Records each table's attract mode as a video and a still for every "
+                 "screen in use, at that screen's resolution, into the table's medias/ folder.")
+
+    def items(self) -> list[Optional[Item]]:
+        tables, missing = capture_media_status()
+        return [
+            Item("1", "Capture missing media", self.terminal("capture-media", "missing"),
+                 value=f"{missing} of {tables} tables",
+                 help="What a table doesn't have yet, and all of it for a table whose .vpx or .directb2s changed since its last capture."),
+            Item("2", "Recapture everything", self.recapture, value=f"{tables} tables",
+                 help="Every table again. The files replaced are moved to medias.replaced/."),
+            SEPARATOR,
+            Item("q", "Back", self.action_back, help="Back to VPX."),
+        ]
+
+    def recapture(self) -> None:
+        def answered(yes: Optional[bool]) -> None:
+            if yes:
+                self.app.run_action_in_terminal(("capture-media", "all"))
+            else:
+                log("selected setup/vpx/capture-media all, cancelled")
+        self.app.push_screen(
+            ConfirmScreen("Capture every table's media again? The current files are moved to medias.replaced/."),
+            answered)
 
 
 class SetupVpinfeScreen(MenuScreen):

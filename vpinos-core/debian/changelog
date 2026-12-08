@@ -1,3 +1,25 @@
+vpinos-core (1.1.41) trixie; urgency=medium
+
+  * New: Setup/Configuration > VPX > Capture Media records each table's
+    attract mode as frontend media: a video ((Screen) <table>.f4v) and a
+    still ((Screen) <table>.webp) in the table's medias/ folder, for the
+    Playfield and every other screen set up in VPinballX.ini, each at the
+    resolution that screen runs at.
+    - Capture missing media only makes what a table doesn't have yet. A
+      table whose .vpx or .directb2s changed since its last capture gets
+      all of its media made again.
+    - Recapture everything makes all of it again, for every table.
+    - Files that are replaced are moved to the table's medias.replaced/
+      folder, never deleted. A new file only goes in once its capture
+      worked.
+    - The playfield shows the progress. Exit Game (Esc) stops the run.
+      A summary shows when it's done.
+    - Each table's medias/ folder gets a vpinos.state file recording what
+      its media was made from, and which screens the table draws nothing
+      on (no backglass or no DMD), so those aren't tried again every time.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 08 Dec 2026 17:16:58 -0600
+
 vpinos-core (1.1.40) trixie; urgency=medium
 
   * The menu is reorganized. The main menu is now Setup/Configuration,
