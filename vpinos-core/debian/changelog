@@ -1,3 +1,16 @@
+vpinos-core (1.1.43) trixie; urgency=medium
+
+  * Capture Media now records the Backglass, the DMD (ScoreView) and the
+    Topper at the resolution their screen really runs at. Before, they
+    came out at a size worked out from the playfield instead (960x1706
+    with a 4K playfield, for a 1920x1080 backglass). Each screen's size
+    comes from its monitor as Hyprland runs it, a rotated monitor
+    included; the summary lists the sizes used. Media already captured
+    at the wrong size isn't redone by Capture missing media: use
+    Recapture everything.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 08 Dec 2026 19:07:53 -0600
+
 vpinos-core (1.1.42) trixie; urgency=medium
 
   * Capture Media now covers every table in the folders listed in

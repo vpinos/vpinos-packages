@@ -15,10 +15,13 @@ ScoreView and Topper when their Output isn't 0), it makes:
 
 and the same for (Backglass), (ScoreView) and (Topper): the names Visual
 Pinball's frontend reads (VPX docs/FileLayout.md). Each is captured at
-the size the screen really runs at: the spec gives no width/height, so
-VPX captures the playfield at its window's size and the other screens at
-VPinballX.ini's size for them. The view (desktop, cabinet, full single
-screen) is VPinballX.ini's BGSet.
+the size the screen really runs at (screen_sizes). The playfield is
+captured at its own window's size. The other screens get no window in a
+capture, so VPX would size them from VPinballX.ini, whose default (16384,
+"the whole display") makes it guess from the playfield instead: 960x1706
+for a 3840x2160 playfield, whatever the backglass really is. So the spec
+gives them an explicit width and height. The view (desktop, cabinet,
+full single screen) is VPinballX.ini's BGSet.
 
   vpinos-capture-media status
       prints "<tables> <tables with something missing>"
@@ -60,6 +63,7 @@ changes.
 Runs as the user. Logs to /var/log/vpinos-menu.log.
 """
 
+import glob
 import json
 import os
 import re
@@ -182,6 +186,116 @@ def table_roots(ini):
         else:
             log("table folder %s not found, skipped" % folder)
     return roots
+
+
+# --- Screen sizes -------------------------------------------------------------
+
+HYPR_CONF = "/etc/vpinos/hyprland.conf"
+# vpinos-config's roles: the workspace each screen's window goes to
+# (hyprland.conf's windowrules), on the monitor its
+# vpinos-workspace-monitors block assigns to that workspace.
+DISPLAY_WORKSPACE = {"playfield": 1, "backglass": 2, "scoreview": 3}
+# VPinballX.ini's own size keys, the last resort.
+DISPLAY_INI_SIZE = {
+    "backglass": ("BackglassWidth", "BackglassHeight"),
+    "scoreview": ("ScoreViewWidth", "ScoreViewHeight"),
+    "topper": ("TopperWidth", "TopperHeight"),
+}
+
+
+def hyprctl_monitors():
+    """{name: (width, height)} from the running Hyprland, rotated
+    monitors turned (an odd transform swaps width and height). This
+    script is vpinos-launch's client, started beside Hyprland, not by
+    it, so it finds the instance itself, as vpinos-launch's
+    find_hypr_instance does."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+    candidates = []
+    for lock in glob.glob(os.path.join(runtime, "hypr", "*", "hyprland.lock")):
+        folder = os.path.dirname(lock)
+        if os.path.exists(os.path.join(folder, ".socket.sock")):
+            candidates.append((os.path.getmtime(lock), os.path.basename(folder)))
+    for _, signature in sorted(candidates, reverse=True):
+        env = dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE=signature)
+        try:
+            out = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True,
+                                 text=True, timeout=10, env=env).stdout
+            monitors = json.loads(out)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            continue
+        sizes = {}
+        for mon in monitors if isinstance(monitors, list) else []:
+            try:
+                w, h = int(mon["width"]), int(mon["height"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if int(mon.get("transform", 0) or 0) % 2:
+                w, h = h, w
+            sizes[mon.get("name", "")] = (w, h)
+        if sizes:
+            return sizes
+    return {}
+
+
+def hypr_conf():
+    """({workspace: monitor name}, {monitor name: (width, height)}) from
+    the lines vpinos-config writes into hyprland.conf: `workspace = N,
+    monitor:NAME` and `monitor = NAME, WxH@R, ...`."""
+    workspaces, modes = {}, {}
+    try:
+        with open(HYPR_CONF, errors="replace") as f:
+            lines = f.readlines()
+    except OSError:
+        return workspaces, modes
+    for line in lines:
+        m = re.match(r"\s*workspace\s*=\s*(\d+)\s*,\s*monitor:([^\s,]+)", line)
+        if m:
+            workspaces.setdefault(int(m.group(1)), m.group(2))
+            continue
+        m = re.match(r"\s*monitor\s*=\s*([^\s,]+)\s*,\s*(\d+)x(\d+)", line)
+        if m:
+            fields = [f.strip() for f in line.split("#")[0].split(",")]
+            w, h = int(m.group(2)), int(m.group(3))
+            if "transform" in fields:
+                try:
+                    if int(fields[fields.index("transform") + 1]) % 2:
+                        w, h = h, w
+                except (IndexError, ValueError):
+                    pass
+            modes[m.group(1)] = (w, h)
+    return workspaces, modes
+
+
+def screen_sizes(ini, displays):
+    """{display: (width, height, where from)} for every screen but the
+    playfield: its role's monitor as Hyprland runs it (kiosk mode makes
+    every window fullscreen there), else that monitor's mode line in
+    hyprland.conf, else VPinballX.ini's own width and height when they're
+    real sizes (below VPX's 16384 "whole display" default). A screen
+    with none of these is left to VPX, and logged."""
+    workspaces, modes = hypr_conf()
+    live = hyprctl_monitors()
+    sizes = {}
+    for display, _ in displays:
+        if display == "playfield":
+            continue
+        monitor = workspaces.get(DISPLAY_WORKSPACE.get(display, 0))
+        if monitor and monitor in live:
+            sizes[display] = live[monitor] + ("%s (Hyprland)" % monitor,)
+            continue
+        if monitor and monitor in modes:
+            sizes[display] = modes[monitor] + ("%s (hyprland.conf)" % monitor,)
+            continue
+        keys = DISPLAY_INI_SIZE.get(display)
+        try:
+            w, h = (int(ini_any(ini, k)) for k in keys)
+        except (TypeError, ValueError):
+            w = h = 0
+        if 0 < w < 16384 and 0 < h < 16384:
+            sizes[display] = (w, h, "VPinballX.ini")
+        else:
+            log("no size known for the %s screen, VPX will pick one" % display)
+    return sizes
 
 
 # --- Tables and their media ---------------------------------------------------
@@ -430,7 +544,7 @@ def script_error_since(path, offset):
     return bool(SCRIPT_ERROR.search(text))
 
 
-def capture(table, kind, wanted, staging, view):
+def capture(table, kind, wanted, staging, view, sizes):
     """Runs one VPX capture. Returns (status, made, empty): status is ok,
     failed: <why>, timeout or cancelled; made the (display, media type,
     staged file) VPX wrote; empty the displays it skipped because the
@@ -459,8 +573,13 @@ def capture(table, kind, wanted, staging, view):
             "crf": 20,
             "preset": "medium",
         },
-        # No width/height: each screen at the size it runs at.
-        "displays": [{"id": display, "file": files[display]} for display, _ in wanted],
+        # The playfield without width/height: its window's own size.
+        # The others with their screen's (screen_sizes).
+        "displays": [
+            dict({"id": display, "file": files[display]},
+                 **({"width": sizes[display][0], "height": sizes[display][1]} if display in sizes else {}))
+            for display, _ in wanted
+        ],
     }
     spec_path = os.path.join(staging, "capture-spec.json")
     with open(spec_path, "w") as f:
@@ -563,6 +682,7 @@ def cmd_run(mode, only):
     ini = read_ini()
     displays = screens(ini)
     view = BGSET_VIEW.get(ini_any(ini, "BGSet"), "default")
+    sizes = screen_sizes(ini, displays)
     roots = table_roots(ini)
     tables = find_tables(roots, only)
     record = {t: read_state(t) for t in tables}
@@ -585,7 +705,7 @@ def cmd_run(mode, only):
 
     log("START %s: %d of %d tables (%d changed) in %s, screens %s, view %s" % (
         mode, len(todo), len(tables), changed, ";".join(roots) or "-",
-        ",".join(d for d, _ in displays), view))
+        ",".join(d + ("=%dx%d from %s" % sizes[d] if d in sizes else "") for d, _ in displays), view))
     started = time.time()
     made_count = 0
     failures = []
@@ -602,7 +722,7 @@ def cmd_run(mode, only):
             try:
                 for kind, wanted in kinds.items():
                     t0 = time.time()
-                    status, made, skipped = capture(table, kind, wanted, staging, view)
+                    status, made, skipped = capture(table, kind, wanted, staging, view, sizes)
                     for display, media_type, staged in made:
                         try:
                             install(table, media_type, kind, staged)
@@ -646,7 +766,7 @@ def cmd_run(mode, only):
         "Table folders: %s." % ("; ".join(roots) or "none found"),
         "Tables: %d checked, %d needed media (%d of them recaptured because the .vpx or .directb2s changed)."
         % (len(tables), len(todo), changed),
-        "Screens: %s." % ", ".join(t for _, t in displays),
+        "Screens: %s." % ", ".join(t + (" %dx%d" % sizes[d][:2] if d in sizes else "") for d, t in displays),
         "Files made: %d, in %d minute%s." % (made_count, minutes, "" if minutes == 1 else "s"),
     ]
     if failures:
