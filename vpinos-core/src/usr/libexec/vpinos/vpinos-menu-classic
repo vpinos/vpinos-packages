@@ -1023,14 +1023,21 @@ tools_dof_submenu() {
         else
             ostate=" (not installed)"
         fi
+        if pinscape_kl25z_config_installed; then
+            kstate=""
+        else
+            kstate=" (not installed)"
+        fi
         echo "1) Pinscape-Cross$pstate"
         echo "2) PinOne Config Tool$ostate"
+        echo "3) Pinscape Config (KL25Z)$kstate"
         echo "q) Back"
         echo "=============================="
         choose
         case "$choice" in
             1) action_pinscape_cross ;;
             2) action_pinone_config_tool ;;
+            3) action_pinscape_kl25z_config ;;
             q|Q) return ;;
             *) invalid ;;
         esac

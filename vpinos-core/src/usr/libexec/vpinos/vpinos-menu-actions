@@ -121,6 +121,10 @@ pinone_config_tool_installed() {
     [ "$(/usr/libexec/vpinos/vpinos-pinone-config-tool-setup.sh status 2>/dev/null)" = installed ]
 }
 
+pinscape_kl25z_config_installed() {
+    [ "$(/usr/libexec/vpinos/vpinos-pinscape-kl25z-config-setup.sh status 2>/dev/null)" = installed ]
+}
+
 ssf_test_table_installed() {
     [ "$(/usr/libexec/vpinos/vpinos-ssf-test-table-setup.sh status 2>/dev/null)" = installed ]
 }
@@ -1149,6 +1153,37 @@ action_pinone_config_tool() {
         fi
     fi
     launch windowed /usr/bin/pinone-config-tool --ozone-platform=wayland
+}
+
+# Not in the image either (see vpinos-pinscape-kl25z-config-setup.sh), so
+# the first use offers to install it, like Pinscape-Cross; amd64 and arm64.
+# It's a Rust (iced/winit) program, launched like Pinscape-Cross:
+# vpinos-launch's "windowed" client, maximized, SUPER+Q closes it. The
+# windowed client gets no DISPLAY, so winit takes Wayland on its own.
+action_pinscape_kl25z_config() {
+    log "selected tools/pinscape-kl25z-config"
+    if ! pinscape_kl25z_config_installed; then
+        echo "Pinscape Config (KL25Z) isn't installed (~5 MB download, needs internet)."
+        if ! is_installed; then
+            echo "Live USB: it will be lost on reboot."
+        fi
+        printf "Install it now? [y/N]: "
+        read -r confirm
+        case "$confirm" in
+            y|Y) ;;
+            *) return ;;
+        esac
+        # Runs straight in this tty, like VR > Setup -- no Hyprland
+        # needed, and the apt output stays visible.
+        sudo /usr/libexec/vpinos/vpinos-pinscape-kl25z-config-setup.sh install
+        rc=$?
+        log "vpinos-pinscape-kl25z-config-setup.sh exited $rc"
+        if [ "$rc" != 0 ]; then
+            pause
+            return
+        fi
+    fi
+    launch windowed /usr/bin/pinscape-kl25z-config
 }
 
 # Live USB with saved settings only. Clears them and reboots: the next

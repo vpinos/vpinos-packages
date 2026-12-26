@@ -1,3 +1,13 @@
+vpinos-core (1.1.78) trixie; urgency=medium
+
+  * New Tools > DOF > Pinscape Config (KL25Z): opens Pinscape Config for
+    KL25Z, the settings, calibration, test and backup tool for a
+    Pinscape Controller on a KL25Z board, in a window (amd64 and arm64).
+    It installs on first use (about 5 MB). Thanks to Francis De
+    Brabandere.
+
+ -- Superhac <superhac007@gmail.com>  Sat, 26 Dec 2026 05:10:53 -0600
+
 vpinos-core (1.1.77) trixie; urgency=medium
 
   * Setup/Configuration > VPX > VPX Addon Plugins offers JS Media (amd64
