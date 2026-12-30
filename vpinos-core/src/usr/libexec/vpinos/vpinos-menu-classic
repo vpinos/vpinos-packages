@@ -1030,9 +1030,15 @@ tools_dof_submenu() {
         else
             kstate=" (not installed)"
         fi
+        if ledwiz_tester_installed; then
+            lstate=""
+        else
+            lstate=" (not installed)"
+        fi
         echo "1) Pinscape-Cross$pstate"
         echo "2) PinOne Config Tool$ostate"
         echo "3) Pinscape Config (KL25Z)$kstate"
+        echo "4) LED-Wiz Tester$lstate"
         echo "q) Back"
         echo "=============================="
         choose
@@ -1040,6 +1046,7 @@ tools_dof_submenu() {
             1) action_pinscape_cross ;;
             2) action_pinone_config_tool ;;
             3) action_pinscape_kl25z_config ;;
+            4) action_ledwiz_tester ;;
             q|Q) return ;;
             *) invalid ;;
         esac

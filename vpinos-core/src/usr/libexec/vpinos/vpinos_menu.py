@@ -418,6 +418,12 @@ def pinscape_kl25z_config_state() -> str:
     return "not installed"
 
 
+def ledwiz_tester_state() -> str:
+    if output("/usr/libexec/vpinos/vpinos-ledwiz-tester-setup.sh", "status") == "installed":
+        return ""
+    return "not installed"
+
+
 def ssf_test_table_state() -> str:
     if output("/usr/libexec/vpinos/vpinos-ssf-test-table-setup.sh", "status") == "installed":
         return ""
@@ -1616,7 +1622,7 @@ class ToolsScreen(MenuScreen):
             Item("1", "System", self.open(ToolsSystemScreen),
                  help="System info, monitor brightness and colors, and resetting a live USB's saved settings."),
             Item("2", "VPX", self.open(ToolsVpxScreen), help="VPX Editor, vpxtool and the PuP Layer Editor."),
-            Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross, the PinOne Config Tool and Pinscape Config (KL25Z), for cabinet boards."),
+            Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross, the PinOne Config Tool, Pinscape Config (KL25Z) and LED-Wiz Tester, for cabinet boards."),
             Item("4", "Volume", self.terminal("volume"),
                  help="Volume of the current sound output, per channel, in alsamixer: Up/Down changes it, m mutes, Esc leaves."),
             *self.custom_items("tools", 5),
@@ -1667,6 +1673,8 @@ class ToolsDofScreen(MenuScreen):
                  help="Configure a PinOne board (installs on first use, ~200 MB)."),
             Item("3", "Pinscape Config (KL25Z)", self.terminal("pinscape-kl25z-config"), value=pinscape_kl25z_config_state(),
                  help="Configure a Pinscape Controller on a KL25Z board (installs on first use, ~5 MB)."),
+            Item("4", "LED-Wiz Tester", self.terminal("ledwiz-tester"), value=ledwiz_tester_state(),
+                 help="Switch the outputs of an LED-Wiz on for a moment, one at a time (installs on first use, ~5 MB)."),
             SEPARATOR,
             self.back_item(),
         ]

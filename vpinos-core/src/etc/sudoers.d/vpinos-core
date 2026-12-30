@@ -117,6 +117,11 @@
 # package.
 %sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-pinscape-kl25z-config-setup.sh
 
+# vpinos-menu's Tools > DOF > LED-Wiz Tester option, when it isn't
+# installed yet: installing it needs root. Scoped to this one dedicated
+# script, which only ever installs the ledwiz-tester package.
+%sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-ledwiz-tester-setup.sh
+
 # vpinos-menu's Setup/Configuration > VPX > VPX Addon Plugins, installing or removing an
 # optional VPX plugin package through apt. Arguments are allowed (the
 # operation and the plugin id), but the script only accepts an id that has

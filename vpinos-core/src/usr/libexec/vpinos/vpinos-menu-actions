@@ -125,6 +125,10 @@ pinscape_kl25z_config_installed() {
     [ "$(/usr/libexec/vpinos/vpinos-pinscape-kl25z-config-setup.sh status 2>/dev/null)" = installed ]
 }
 
+ledwiz_tester_installed() {
+    [ "$(/usr/libexec/vpinos/vpinos-ledwiz-tester-setup.sh status 2>/dev/null)" = installed ]
+}
+
 ssf_test_table_installed() {
     [ "$(/usr/libexec/vpinos/vpinos-ssf-test-table-setup.sh status 2>/dev/null)" = installed ]
 }
@@ -1202,6 +1206,35 @@ action_pinscape_kl25z_config() {
         fi
     fi
     launch windowed /usr/bin/pinscape-kl25z-config
+}
+
+# Not in the image either (see vpinos-ledwiz-tester-setup.sh), so the first
+# use offers to install it. The same kind of program as Pinscape Config
+# (KL25Z), launched the same way.
+action_ledwiz_tester() {
+    log "selected tools/ledwiz-tester"
+    if ! ledwiz_tester_installed; then
+        echo "LED-Wiz Tester isn't installed (~5 MB download, needs internet)."
+        if ! is_installed; then
+            echo "Live USB: it will be lost on reboot."
+        fi
+        printf "Install it now? [y/N]: "
+        read -r confirm
+        case "$confirm" in
+            y|Y) ;;
+            *) return ;;
+        esac
+        # Runs straight in this tty, like VR > Setup -- no Hyprland
+        # needed, and the apt output stays visible.
+        sudo /usr/libexec/vpinos/vpinos-ledwiz-tester-setup.sh install
+        rc=$?
+        log "vpinos-ledwiz-tester-setup.sh exited $rc"
+        if [ "$rc" != 0 ]; then
+            pause
+            return
+        fi
+    fi
+    launch windowed /usr/bin/ledwiz-tester
 }
 
 # Live USB with saved settings only. Clears them and reboots: the next
