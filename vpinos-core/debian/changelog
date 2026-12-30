@@ -1,3 +1,13 @@
+vpinos-core (1.1.86) trixie; urgency=medium
+
+  * VPinFE no longer offers its own updates. VPinOS keeps VPinFE up to
+    date through Update VPinOS, and VPinFE's own update would have
+    replaced those files (and most likely failed). Its Check for Updates
+    setting is now off, once, on every cabinet with VPinFE 3.3.0 or
+    newer; it can be turned back on in VPinFE's Manager under Settings.
+
+ -- Superhac <superhac007@gmail.com>  Wed, 30 Dec 2026 16:00:34 -0600
+
 vpinos-core (1.1.85) trixie; urgency=medium
 
   * New: Tools > DOF > LED-Wiz Tester switches the outputs of an LED-Wiz

@@ -44,6 +44,7 @@ seed() {
 #        miss), and frontend_themes/Revolution 2.x, which VPinFE would
 #        otherwise have to download: a new install may have no internet.
 #        Never a vpinfe.json: VPinFE only converts when there's none.
+#   Either way: VPinFE's own update check off (see vpinfe_update_check_off).
 setup_vpinfe() {
     getent passwd vpinos >/dev/null || return 0
     home=$(getent passwd vpinos | cut -d: -f6)
@@ -52,10 +53,89 @@ setup_vpinfe() {
         "" | not-installed | config-files) return 0 ;;
     esac
     cfg=$home/.config/vpinfe
-    [ ! -e "$cfg/vpinfe.json" ] && [ ! -e "$cfg/vpinfe.ini" ] || return 0
-    install -d -o vpinos -g vpinos "$home/.config" "$cfg" "$cfg/frontend_themes"
-    seed "$cfg/vpinfe.ini" vpinos:vpinos 0644
-    seed "$cfg/frontend_themes/Revolution" vpinos:vpinos
+    if [ ! -e "$cfg/vpinfe.json" ] && [ ! -e "$cfg/vpinfe.ini" ]; then
+        install -d -o vpinos -g vpinos "$home/.config" "$cfg" "$cfg/frontend_themes"
+        seed "$cfg/vpinfe.ini" vpinos:vpinos 0644
+        seed "$cfg/frontend_themes/Revolution" vpinos:vpinos
+    fi
+    vpinfe_update_check_off "$cfg"
+}
+
+# VPinFE 3.3.0 checks GitHub for a newer VPinFE once a day and offers to
+# install it over itself, and it doesn't skip that on VPinOS. Here apt
+# owns /opt/vpinfe (root's, so the swap would most likely fail after the
+# download) and keeps VPinFE up to date, so VPinOS turns the check off:
+# `device.check_for_updates = false` (VPinFE issue #302, Settings > Check
+# for Updates in its Manager). The seeded vpinfe.ini already has it; this
+# sets it in an existing vpinfe.json, or in a vpinfe.ini VPinFE hasn't
+# converted yet. Once, ever (stamped): a user who turns the check back on
+# keeps it. VPinFE writes every key into vpinfe.json, defaults included,
+# so the value is set whatever is there. Only from VPinFE 3.3.0 on (older
+# ones don't know the key); with an older one it's left for the trigger
+# that runs when 3.3.0 arrives. A running VPinFE keeps the change: its
+# saves merge the file and only write the keys it changed. Never fatal.
+vpinfe_update_check_off() {
+    stamp=$STAMPS/vpinfe-update-check
+    [ -e "$stamp" ] && return 0
+    ver=$(dpkg-query -W -f='${Version}' vpinfe 2>/dev/null) || return 0
+    dpkg --compare-versions "$ver" ge 3.3.0~ || return 0
+    if [ -f "$1/vpinfe.json" ]; then
+        file=$1/vpinfe.json
+    elif [ -f "$1/vpinfe.ini" ]; then
+        file=$1/vpinfe.ini
+    else
+        return 0
+    fi
+    if python3 -B - "$file" <<'EOF'; then
+import json
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+if path.endswith(".json"):
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    settings = data.setdefault("settings", {})
+    settings.setdefault("device", {})["check_for_updates"] = False
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+else:
+    # A [device] section's own check_for_updates line is replaced; a
+    # file with no [device] section gets one at the end.
+    lines = open(path, encoding="utf-8").read().splitlines()
+    out, in_device, done = [], False, False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_device = stripped.lower() == "[device]"
+            out.append(line)
+            if in_device and not done:
+                out.append("check_for_updates = false")
+                done = True
+            continue
+        if in_device and stripped.split("=", 1)[0].strip().lower() == "check_for_updates":
+            continue
+        out.append(line)
+    if not done:
+        out += ["", "[device]", "check_for_updates = false"]
+    text = "\n".join(out) + "\n"
+info = os.stat(path)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".vpinos-")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chown(tmp, info.st_uid, info.st_gid)
+    os.chmod(tmp, info.st_mode & 0o7777)
+    os.replace(tmp, path)
+except BaseException:
+    os.unlink(tmp)
+    raise
+EOF
+        mkdir -p "$STAMPS"
+        touch "$stamp"
+    else
+        echo "vpinos-core: couldn't turn off VPinFE's update check in $file" >&2
+    fi
 }
 
 case "$1" in
