@@ -1,3 +1,12 @@
+vpinos-core (1.1.85) trixie; urgency=medium
+
+  * New: Tools > DOF > LED-Wiz Tester switches the outputs of an LED-Wiz
+    (or a ZebsBoards board) on for a moment, one you pick or each in turn,
+    to see which device each one drives (amd64 and arm64). It installs on
+    first use (about 5 MB). Thanks to Francis De Brabandere.
+
+ -- Superhac <superhac007@gmail.com>  Wed, 30 Dec 2026 09:40:30 -0600
+
 vpinos-core (1.1.84) trixie; urgency=medium
 
   * New: Tools > System > Monitor Adjustments (DDC/CI) sets the brightness,
