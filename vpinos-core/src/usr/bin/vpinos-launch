@@ -690,9 +690,39 @@ if [ "$(cat /etc/vpinos/gpu-driver 2>/dev/null)" = nvidia-legacy ] \
     echo "$(date -Is): vpinos-launch: NVIDIA legacy driver loaded -- libraries from $legacy, __NV_DISABLE_EXPLICIT_SYNC=${__NV_DISABLE_EXPLICIT_SYNC:-} for the client" >>"$log_file"
 fi
 
+# VPX Mini-Frontend: more static TLS room, for the client only (put back
+# right after launch_client forks). In one VPX process, every table
+# start and exit reloads the graphics driver libraries, and glibc never
+# reuses their static TLS slots: 128 bytes more per table, and after
+# about 12 tables the Vulkan driver can't load and VPX falls back to
+# OpenGL (measured on a GTX 1650, 2026-12-30). 262144 bytes is room for
+# about 2000 tables; it only delays the failure until VPX itself is
+# fixed. VPinFE starts a new VPX for every table, so only the
+# Mini-Frontend (VPinballX_BGFX with no arguments) needs it. A user's own
+# optional_static_tls wins; any other GLIBC_TUNABLES are kept.
+if [ "$client_name" = vpinball ] && [ $# -eq 1 ]; then
+    case ":${GLIBC_TUNABLES:-}:" in
+        *:glibc.rtld.optional_static_tls=*) ;;
+        *)
+            vpx_tunables_old_set=${GLIBC_TUNABLES+x}
+            vpx_tunables_old=${GLIBC_TUNABLES:-}
+            export GLIBC_TUNABLES="${GLIBC_TUNABLES:+$GLIBC_TUNABLES:}glibc.rtld.optional_static_tls=262144"
+            vpx_tunables_set=1
+            echo "$(date -Is): vpinos-launch: VPX Mini-Frontend, GLIBC_TUNABLES=$GLIBC_TUNABLES for the client" >>"$log_file"
+            ;;
+    esac
+fi
+
 launch_client "$@" &
 if [ "${legacy_explicit_sync_set:-0}" = 1 ]; then
     unset __NV_DISABLE_EXPLICIT_SYNC
+fi
+if [ "${vpx_tunables_set:-0}" = 1 ]; then
+    if [ -n "$vpx_tunables_old_set" ]; then
+        export GLIBC_TUNABLES="$vpx_tunables_old"
+    else
+        unset GLIBC_TUNABLES
+    fi
 fi
 
 # Nvidia-specific GL/EGL vendor env vars -- a real report, confirmed

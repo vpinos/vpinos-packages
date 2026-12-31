@@ -1,3 +1,14 @@
+vpinos-core (1.1.87) trixie; urgency=medium
+
+  * The VPX Mini-Frontend no longer drops to OpenGL after about a dozen
+    tables. Every table it starts and closes leaves a little of a fixed
+    memory area used up, and once it was full the Vulkan driver couldn't
+    load any more. The Mini-Frontend now gets far more of that room,
+    enough for about 2000 tables per start. Tables started from VPinFE
+    were never affected.
+
+ -- Superhac <superhac007@gmail.com>  Wed, 30 Dec 2026 19:43:35 -0600
+
 vpinos-core (1.1.86) trixie; urgency=medium
 
   * VPinFE no longer offers its own updates. VPinOS keeps VPinFE up to
