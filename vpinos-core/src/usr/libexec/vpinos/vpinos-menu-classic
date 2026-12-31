@@ -879,7 +879,14 @@ tools_submenu() {
         echo "2) VPX"
         echo "3) DOF"
         echo "4) Volume"
-        custom_rows 5 list tools
+        vstate=$(/usr/libexec/vpinos/vpinos-vpx-plugins state vpmu)
+        if [ "$vstate" = installed ]; then
+            vstate=""
+        else
+            vstate=" ($vstate)"
+        fi
+        echo "5) VPMU App$vstate"
+        custom_rows 6 list tools
         echo "q) Back"
         echo "=============================="
         choose
@@ -888,9 +895,10 @@ tools_submenu() {
             2) tools_vpx_submenu ;;
             3) tools_dof_submenu ;;
             4) action_volume ;;
+            5) action_vpmu_app ;;
             q|Q) return ;;
             *)
-                if cid=$(custom_id_at "$choice" 5); then
+                if cid=$(custom_id_at "$choice" 6); then
                     action_custom "$cid"
                 else
                     invalid

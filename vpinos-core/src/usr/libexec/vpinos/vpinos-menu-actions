@@ -1100,6 +1100,36 @@ action_pup_layer_editor() {
     (cd "$dir" && launch x11 /usr/bin/pup-layer-editor)
 }
 
+# The VPMU app comes in the VPMUnleashed plugin's package (vpx-plugin-vpmu,
+# notes/vpx-plugins.md), so the first use offers to install the plugin.
+# Synced first: the app checks and uses the plugin copy in VPX's folder,
+# which otherwise is only refreshed when VPX or VPinFE starts.
+action_vpmu_app() {
+    log "selected tools/vpmu-app"
+    plugins=/usr/libexec/vpinos/vpinos-vpx-plugins
+    state=$("$plugins" state vpmu)
+    if [ "$state" = "not installed" ]; then
+        echo "The VPMU App comes with the VPMUnleashed plugin, which isn't installed."
+        echo
+        action_vpx_plugin install vpmu
+        state=$("$plugins" state vpmu)
+        [ "$state" = installed ] || return
+        clear
+    elif [ "$state" != installed ]; then
+        echo "The VPMU App: $state."
+        pause
+        return
+    fi
+    if [ ! -x /usr/bin/vpmu ]; then
+        echo "The installed VPMUnleashed plugin is an older one without the app."
+        echo "Run Update VPinOS from the menu, then try again."
+        pause
+        return
+    fi
+    "$plugins" sync || log "vpinos-vpx-plugins sync failed"
+    launch windowed /usr/bin/vpmu
+}
+
 # Not in the image either (amd64-only, pulls in WebKitGTK -- see
 # vpinos-pinscape-cross-setup.sh), so the first use offers to install it,
 # like VPX Editor, and it launches the same way: vpinos-launch's

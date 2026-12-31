@@ -16,7 +16,9 @@
 # copies plugin/ to <prefdir>/plugins/<ID>/ and scripts/ into
 # <prefdir>/scripts/, whenever the package version differs from the one
 # the copy was made from (the .vpinos-plugin stamp). The copies are
-# VPinOS's: every update replaces them. vpinos-launch runs sync before it
+# VPinOS's: every update replaces them, except the folders the catalog
+# entry's KEEP names (VPMU's game engines, which its app downloads into the
+# plugin's folder). vpinos-launch runs sync before it
 # starts vpinball or vpinfe, so Update VPinOS and a new VPX minor version
 # (a new prefdir) are covered without anything running as root.
 #
@@ -40,7 +42,7 @@ load() {
         "" | *[!a-z0-9-]*) echo "vpinos-vpx-plugins: bad plugin id '$1'" >&2; return 1 ;;
     esac
     [ -f "$CATALOG/$1.conf" ] || { echo "vpinos-vpx-plugins: no plugin '$1'" >&2; return 1; }
-    ID="" NAME="" PACKAGE="" ARCHS="" ORDER=""
+    ID="" NAME="" PACKAGE="" ARCHS="" ORDER="" KEEP=""
     . "$CATALOG/$1.conf"
     [ -n "$ID" ] && [ -n "$PACKAGE" ]
 }
@@ -87,6 +89,35 @@ drop_scripts() {
     rm -f "$list"
 }
 
+# clear_copy <folder>: empties a plugin's copy for the next version, but
+# leaves the folders KEEP names (patterns, such as python*) as they are.
+# Without KEEP, or for a link, the whole thing goes.
+clear_copy() {
+    if [ -z "$KEEP" ] || [ -L "$1" ] || [ ! -d "$1" ]; then
+        rm -rf "$1"
+        return
+    fi
+    # First, so an interrupted update is redone.
+    rm -f "$1/.vpinos-plugin"
+    find "$1" -mindepth 1 -maxdepth 1 | while IFS= read -r entry; do
+        if [ -d "$entry" ] && [ ! -L "$entry" ] && kept_folder "${entry##*/}"; then
+            continue
+        fi
+        rm -rf "$entry"
+    done
+}
+
+# kept_folder <name>: does KEEP name it? In a subshell, for its set -f:
+# KEEP's patterns are for the name, not for files in the current folder.
+kept_folder() (
+    set -f
+    for pattern in $KEEP; do
+        # shellcheck disable=SC2254 # a pattern on purpose
+        case "$1" in $pattern) exit 0 ;; esac
+    done
+    exit 1
+)
+
 # sync_one <prefdir> <id>
 sync_one() {
     load "$2" || return 1
@@ -95,10 +126,10 @@ sync_one() {
     version=$(pkg_version "$PACKAGE")
     if [ -n "$version" ] && [ -d "$LIBDIR/$ID/plugin" ]; then
         [ "$(cat "$stamp" 2>/dev/null)" = "$version" ] && return 0
-        rm -rf "$dest"
+        clear_copy "$dest"
         drop_scripts "$1" "$ID"
-        mkdir -p "$1/plugins" || return 1
-        cp -R "$LIBDIR/$ID/plugin" "$dest" || { log "couldn't copy $ID to $dest"; return 1; }
+        mkdir -p "$dest" || return 1
+        cp -R "$LIBDIR/$ID/plugin/." "$dest/" || { log "couldn't copy $ID to $dest"; return 1; }
         if [ -d "$LIBDIR/$ID/scripts" ]; then
             mkdir -p "$1/scripts" || return 1
             (cd "$LIBDIR/$ID/scripts" && find . -type f | sed 's|^\./||') >"$1/scripts/.vpinos-$ID.files"

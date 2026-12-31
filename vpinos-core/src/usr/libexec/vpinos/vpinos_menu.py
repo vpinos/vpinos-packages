@@ -476,6 +476,12 @@ def vpx_plugin_state(plugin_id: str) -> str:
     return output(VPX_PLUGINS, "state", plugin_id) or "unknown"
 
 
+def vpmu_app_state() -> str:
+    """The VPMU App comes with the VPMUnleashed plugin's package."""
+    state = vpx_plugin_state("vpmu")
+    return "" if state == "installed" else state
+
+
 # Next to this file: /usr/libexec/vpinos/ when installed, the checkout's
 # copy when run from vpinos-core/src.
 CUSTOM_MENU = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vpinos-custom-menu")
@@ -951,7 +957,7 @@ class MainScreen(MenuScreen):
             Item("1", "Setup/Configuration", self.open(SetupScreen),
                  help="VPinOS, VPX (VR included) and VPinFE settings."),
             Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
-            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool, PuP Layer Editor, the Pinscape and PinOne tools, and the volume."),
+            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool, PuP Layer Editor, the Pinscape and PinOne tools, the volume, and the VPMU App."),
             Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
             last,
         ]
@@ -1625,7 +1631,9 @@ class ToolsScreen(MenuScreen):
             Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross, the PinOne Config Tool, Pinscape Config (KL25Z) and LED-Wiz Tester, for cabinet boards."),
             Item("4", "Volume", self.terminal("volume"),
                  help="Volume of the current sound output, per channel, in alsamixer: Up/Down changes it, m mutes, Esc leaves."),
-            *self.custom_items("tools", 5),
+            Item("5", "VPMU App", self.terminal("vpmu-app"), value=vpmu_app_state(),
+                 help="Add games for the VPMUnleashed plugin and check its setup (installs the plugin on first use)."),
+            *self.custom_items("tools", 6),
             SEPARATOR,
             self.back_item(),
         ]
