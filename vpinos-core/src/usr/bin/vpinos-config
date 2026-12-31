@@ -336,6 +336,23 @@ def switch_to(monitor_name, workspace_id):
     hyprctl("dispatch", "workspace", str(workspace_id))
 
 
+def show_visible_area(mon, margins, seconds, on_done):
+    # SHOW for a screen set to Visible area: the part that's left, lit up
+    # in white, so its edges can be lined up with the mask. OSC 11/10 set
+    # foot's own background and text color, padding included.
+    left, right, top, bottom = margins
+    width, height = mon["width"] - left - right, mon["height"] - top - bottom
+    switch_to(mon["name"], 900 + mon["id"])
+    body = (
+        "printf '\\033]11;#ffffff\\007\\033]10;#000000\\007\\033[2J\\033[H\\n"
+        f"  {mon['name']}\\n  Visible area: {width}x{height}\\n"
+        f"  Closing in {seconds} seconds...'; sleep {seconds}"
+    )
+    rules = f"float; size {width} {height}; move {left} {top}; border_size 0; no_shadow on"
+    hyprctl("dispatch", "exec", f'[{rules}] foot -T vpinos-ident-{mon["name"]} -e sh -c "{body}"')
+    on_done(seconds)
+
+
 def show_monitor(mon, seconds, on_done):
     # Switches the target monitor to its own scratch workspace (hiding
     # whatever's on it -- for the menu's own monitor, that's the menu
@@ -491,6 +508,186 @@ def save_vpinfe_window_rules():
         new_content = line.sub(lambda m, p=pattern: m.group(1) + p, new_content)
     if new_content != content:
         with open(HYPRLAND_CONF, "w") as f:
+            f.write(new_content)
+
+
+# ---- window size per screen (Backglass and DMD) ------------------------------
+# hyprland.conf's kiosk mode makes every window fullscreen, which also
+# overrides VPX's own window size settings. Per Backglass/DMD screen
+# (never the Table: the playfield always fills its screen):
+#   full  that, unchanged. The default.
+#   vpx   VPX's own windows open at the size in VPinballX.ini or the
+#         table's own .ini, centered. VPinFE's stay fullscreen, it has
+#         no such setting. Not from the F12 menu: Hyprland 0.55 marks
+#         every window maximized when it opens (XDGShell.cpp, "forces
+#         apps to not draw CSD"), SDL doesn't resize a maximized window,
+#         so F12's Width and Height jump back.
+#   area  VPX's and VPinFE's windows fill the screen less a number of
+#         hidden pixels per side, for a screen partly behind a mask.
+# Save writes the rules below between these markers, last in the file so
+# they win over the shipped fullscreen ones (Hyprland: the last matching
+# rule wins). The block is added to the file the first time a screen
+# isn't `full`; there's nothing to seed or migrate. Its `# screen` lines
+# are what this tool and vpinos-capture-media read back.
+FIT_BEGIN_MARKER = "# BEGIN vpinos-window-fit"
+FIT_END_MARKER = "# END vpinos-window-fit"
+FIT_ROLES = ("Backglass", "DMD")
+FIT_OPTIONS = [
+    ("full", "Fullscreen", "Windows fill the whole screen."),
+    ("vpx", "Size from Visual Pinball's settings",
+        "Visual Pinball's window opens at the BackglassWidth and BackglassHeight (DMD: ScoreViewWidth and "
+        "ScoreViewHeight) in VPinballX.ini, or in a table's own .ini for just that table, centered on the "
+        "screen. For a backglass in its original shape. The F12 menu can't change these sizes on VPinOS. "
+        "VPinFE stays fullscreen."),
+    ("area", "Visible area",
+        "For a screen partly hidden behind a mask or bezel: Visual Pinball and VPinFE only use the part "
+        "you can see. Enter how many pixels are hidden on each side; SHOW lights up the area that is left."),
+]
+FIT_SIDES = ["Left", "Right", "Top", "Bottom"]
+FIT_MIN_VISIBLE = 100
+VPX_WINDOW_TITLE = {"Backglass": "Visual Pinball Backglass", "DMD": "Visual Pinball Score View"}
+VPX_WINDOW_SIZE = {
+    "Backglass": ("Backglass", "BackglassWidth", "BackglassHeight"),
+    "DMD": ("ScoreView", "ScoreViewWidth", "ScoreViewHeight"),
+}
+# VPX's "whole display" default for a window's width and height. Taken
+# literally it's a square, so a window left to VPX needs a real size.
+VPX_SIZE_UNSET = 16384
+
+
+def parse_window_fit():
+    # {monitor: {"mode": ..., "margins": [left, right, top, bottom]}} for
+    # the screens that aren't `full`.
+    try:
+        with open(HYPRLAND_CONF) as f:
+            content = f.read()
+    except OSError:
+        return {}
+    start = content.find(FIT_BEGIN_MARKER)
+    end = content.find(FIT_END_MARKER)
+    if start == -1 or end < start:
+        return {}
+    fits = {}
+    for m in re.finditer(r"^# screen (\S+) (?:(vpx)|area (\d+) (\d+) (\d+) (\d+))$", content[start:end], re.MULTILINE):
+        fits[m[1]] = {
+            "mode": m[2] or "area",
+            "margins": [0, 0, 0, 0] if m[2] else [int(m[i]) for i in range(3, 7)],
+        }
+    return fits
+
+
+def check_window_fit(value, width, height):
+    # One screen's choice as the page sent it (margins may be strings),
+    # cleaned up. ValueError with a message for the user.
+    value = value or {}
+    mode = value.get("mode") or "full"
+    if mode not in {v for v, _, _ in FIT_OPTIONS}:
+        raise ValueError(f"unknown window size {mode!r}")
+    margins = [0, 0, 0, 0]
+    if mode == "area":
+        try:
+            margins = [int(str(v).strip() or 0) for v in value.get("margins") or margins]
+        except ValueError:
+            raise ValueError("hidden pixels must be whole numbers") from None
+        if len(margins) != 4 or min(margins) < 0:
+            raise ValueError("hidden pixels can't be negative")
+        left, right, top, bottom = margins
+        if width - left - right < FIT_MIN_VISIBLE or height - top - bottom < FIT_MIN_VISIBLE:
+            raise ValueError(f"hidden pixels leave less than {FIT_MIN_VISIBLE} of {width}x{height} visible")
+        if not any(margins):
+            mode = "full"
+    return {"mode": mode, "margins": margins}
+
+
+def fit_windows(role, roles):
+    # The roles whose VPX window is on `role`'s screen: its own, and Score
+    # View's on the Backglass screen when there's no DMD screen.
+    windows = [role]
+    if role == "Backglass" and scoreview_workspace(roles) == ROLE_WORKSPACE["Backglass"]:
+        windows.append("DMD")
+    return windows
+
+
+def build_window_fit_lines(role_to_monitor, fits):
+    screens, rules = [], []
+
+    def rule(match, body):
+        rules.extend(["windowrule {", f"    name = vpinos-fit-{len(screens)}-{len(rules)}", f"    {match}",
+                      "    fullscreen = 0", "    float = 1", "    no_shadow = 1",
+                      *(f"    {line}" for line in body), "}"])
+
+    for role in FIT_ROLES:
+        monitor = role_to_monitor.get(role)
+        fit = fits.get(monitor) or {}
+        mode = fit.get("mode", "full")
+        if not monitor or mode == "full":
+            continue
+        titles = [f"match:initial_title = ^{VPX_WINDOW_TITLE[w]}$" for w in fit_windows(role, role_to_monitor)]
+        if mode == "vpx":
+            screens.append(f"# screen {monitor} vpx")
+            for match in titles:
+                rule(match, ["center = 1"])
+            continue
+        left, right, top, bottom = fit["margins"]
+        screens.append(f"# screen {monitor} area {left} {right} {top} {bottom}")
+        # fullscreen_state 0 2: not fullscreen for Hyprland, but the
+        # program is told it is. Needed: VPX's windows aren't resizable,
+        # so without it they keep their own size and Hyprland follows
+        # that instead of `size`; and Chrome (VPinFE) shows no title bar.
+        body = ["fullscreen_state = 0 2",
+                f"size = (monitor_w-{left + right}) (monitor_h-{top + bottom})",
+                f"move = {left} {top}"]
+        window = VPINFE_JSON_WINDOW[role]
+        for match in titles + [rf"match:class = ^chrome-127\.0\.0\.1__app_{window}-Default$"]:
+            rule(match, body)
+    if not screens:
+        return []
+    # Black, not Hyprland's wallpaper, around the smaller windows.
+    return ["# Written by VPinOS Configuration (Window Size) -- don't edit by hand.", *screens,
+            "# hyprlang if !VPINOS_WINDOWED",
+            "misc {", "    disable_hyprland_logo = true", "    background_color = rgb(000000)", "}",
+            *rules, "# hyprlang endif"]
+
+
+def save_window_fit(role_to_monitor, fits):
+    lines = build_window_fit_lines(role_to_monitor, fits)
+    with open(HYPRLAND_CONF) as f:
+        content = f.read()
+    if FIT_BEGIN_MARKER not in content:
+        if not lines:
+            return
+        with open(HYPRLAND_CONF, "a") as f:
+            f.write(("" if content.endswith("\n") else "\n") + f"\n{FIT_BEGIN_MARKER}\n{FIT_END_MARKER}\n")
+    save_marker_block(FIT_BEGIN_MARKER, FIT_END_MARKER, lines)
+
+
+def ini_value_in_section(content, section, key):
+    m = re.search(rf"^\[{re.escape(section)}\][ \t]*\r?$(.*?)(?=^\[|\Z)", content,
+                  re.IGNORECASE | re.MULTILINE | re.DOTALL)
+    v = m and re.search(rf"^[ \t]*{re.escape(key)}[ \t]*=[ \t]*(\S*)", m[1], re.IGNORECASE | re.MULTILINE)
+    return v[1] if v else ""
+
+
+def save_vpx_window_sizes(role_to_monitor, fits, sizes):
+    # Windows left to VPX start out filling their screen: a width/height
+    # VPX has no real value for becomes the screen's. Sizes the user set
+    # are kept.
+    with open(VPX_INI_PATH) as f:
+        content = f.read()
+    new_content = content
+    for role in FIT_ROLES:
+        monitor = role_to_monitor.get(role)
+        if not monitor or (fits.get(monitor) or {}).get("mode") != "vpx":
+            continue
+        for window in fit_windows(role, role_to_monitor):
+            section, *keys = VPX_WINDOW_SIZE[window]
+            values = [ini_value_in_section(new_content, section, key) for key in keys]
+            if all(v.isdigit() and 0 < int(v) < VPX_SIZE_UNSET for v in values):
+                continue
+            for key, size in zip(keys, sizes[monitor]):
+                new_content = set_ini_value_in_section(new_content, section, key, size)
+    if new_content != content:
+        with open(VPX_INI_PATH, "w") as f:
             f.write(new_content)
 
 
@@ -1393,6 +1590,9 @@ class App:
             "tableRotationOptions": [
                 {"value": v, "name": n, "description": d} for v, n, d in TABLE_ROTATION_OPTIONS
             ],
+            "fitRoles": list(FIT_ROLES),
+            "fitOptions": [{"value": v, "name": n, "description": d} for v, n, d in FIT_OPTIONS],
+            "fitSides": FIT_SIDES,
             "identSeconds": IDENT_SECONDS,
             "cabinetAutofitOptions": [
                 {"value": v, "name": n, "description": d} for v, n, d in CABINET_AUTOFIT_OPTIONS
@@ -1417,6 +1617,7 @@ class App:
         # edits, and this is what pre-fills the page's fields.
         existing_roles = parse_existing_roles()
         existing_modes = parse_existing_modes()
+        existing_fits = parse_window_fit()
         # The id VPinball knows each monitor by in this layout (shown,
         # so it can be checked against VPinballX.log); blank if
         # wayland-info can't be read.
@@ -1441,6 +1642,7 @@ class App:
                     "mode": default_mode,
                     "role": existing_roles.get(mon["name"], ""),
                     "vpxDisplay": vpx_ids.get(mon["name"], ""),
+                    "windowFit": existing_fits.get(mon["name"], {"mode": "full", "margins": [0, 0, 0, 0]}),
                 }
             )
         # Falls back to a `transform` on the Table monitor's hyprland.conf
@@ -1471,10 +1673,16 @@ class App:
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             return {"devices": [], "device": None, "profile": None, "error": str(exc)}
 
-    def show(self, name):
+    def show(self, name, window_fit=None):
+        # window_fit: the page's (unsaved) window size choice, to preview
+        # a visible area before saving it.
         mon = next((m for m in self.monitors if m["name"] == name), None)
         if not mon:
             return {"error": f"unknown monitor {name!r}"}
+        try:
+            fit = check_window_fit(window_fit, mon["width"], mon["height"])
+        except ValueError as exc:
+            return {"error": f"ERROR: {name}: {exc}."}
         with self.lock:
             if self.identifying:
                 return {"error": "already identifying a monitor"}
@@ -1487,7 +1695,10 @@ class App:
             # Tk's root.after() did, just not tied to a widget/mainloop.
             threading.Timer(seconds, self._return_from_show).start()
 
-        show_monitor(mon, IDENT_SECONDS, on_done)
+        if fit["mode"] == "area":
+            show_visible_area(mon, fit["margins"], IDENT_SECONDS, on_done)
+        else:
+            show_monitor(mon, IDENT_SECONDS, on_done)
         return {"seconds": IDENT_SECONDS}
 
     def _return_from_show(self):
@@ -1520,6 +1731,31 @@ class App:
         if table_rotation and "Table" not in role_to_monitor:
             return {"error": "ERROR: Table Screen Rotation needs a monitor assigned the Table role."}
 
+        # Every detected monitor, not just role-assigned ones (see
+        # MODE_BEGIN_MARKER's own comment).
+        modes_by_monitor = body.get("modes") or {}
+        chosen_modes = {}
+        for mon in self.monitors:
+            mode = modes_by_monitor.get(mon["name"])
+            if mode != PREFERRED_RATE and mode not in modes_for(mon):
+                mode = current_mode_of(mon)
+            chosen_modes[mon["name"]] = mode
+
+        # Checked before anything is written, against the resolution being
+        # saved (Preferred: the one the screen runs at now).
+        fits_by_monitor = body.get("windowFit") or {}
+        fits, sizes = {}, {}
+        for role in FIT_ROLES:
+            mon = next((m for m in self.monitors if m["name"] == role_to_monitor.get(role)), None)
+            if not mon:
+                continue
+            m = re.match(r"(\d+)x(\d+)@", chosen_modes[mon["name"]])
+            sizes[mon["name"]] = (int(m[1]), int(m[2])) if m else (mon["width"], mon["height"])
+            try:
+                fits[mon["name"]] = check_window_fit(fits_by_monitor.get(mon["name"]), *sizes[mon["name"]])
+            except ValueError as exc:
+                return {"error": f"ERROR: Window Size, {mon['name']}: {exc}."}
+
         lines = build_workspace_lines(role_to_monitor)
         # Read before the block is rewritten: save_vpinball_settings
         # turns ScoreView off only when a DMD screen was just removed.
@@ -1533,21 +1769,13 @@ class App:
         except RuntimeError as exc:
             return {"error": f"ERROR: {exc}"}
 
-        # Every detected monitor, not just role-assigned ones (see
-        # MODE_BEGIN_MARKER's own comment).
-        modes_by_monitor = body.get("modes") or {}
-        chosen_modes = {}
-        for mon in self.monitors:
-            mode = modes_by_monitor.get(mon["name"])
-            if mode != PREFERRED_RATE and mode not in modes_for(mon):
-                mode = current_mode_of(mon)
-            chosen_modes[mon["name"]] = mode
         try:
             save_marker_block(
                 MODE_BEGIN_MARKER,
                 MODE_END_MARKER,
                 build_monitor_mode_lines(self.monitors, chosen_modes),
             )
+            save_window_fit(role_to_monitor, fits)
         except OSError as exc:
             return {"error": f"ERROR saving hyprland.conf: {exc}"}
         except RuntimeError as exc:
@@ -1580,6 +1808,7 @@ class App:
                 max_prerendered_frames=body.get("maxPrerenderedFrames"),
                 previous_roles=previous_roles,
             )
+            save_vpx_window_sizes(role_to_monitor, fits, sizes)
         except (OSError, RuntimeError) as exc:
             return {"error": f"Saved hyprland.conf, but ERROR saving VPinballX.ini: {exc}"}
 
@@ -1676,7 +1905,8 @@ def make_handler(app, allowed_hosts, shutdown=None):
             if not self._guard(True):
                 return
             if self.path == "/api/show":
-                result = app.show(self._body().get("name", ""))
+                body = self._body()
+                result = app.show(body.get("name", ""), body.get("windowFit"))
                 return self._send(400 if "error" in result else 200, result)
             if self.path == "/api/save":
                 result = app.save(self._body())

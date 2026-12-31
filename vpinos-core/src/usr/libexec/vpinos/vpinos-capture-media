@@ -266,15 +266,34 @@ def hypr_conf():
     return workspaces, modes
 
 
+def visible_areas():
+    """{monitor name: (left, right, top, bottom)} hidden pixels, from the
+    `# screen NAME area L R T B` lines VPinOS Configuration writes for a
+    screen partly behind a mask (its Window Size)."""
+    try:
+        with open(HYPR_CONF, errors="replace") as f:
+            content = f.read()
+    except OSError:
+        return {}
+    return {m[1]: tuple(int(m[i]) for i in range(2, 6)) for m in re.finditer(
+        r"^# screen (\S+) area (\d+) (\d+) (\d+) (\d+)$", content, re.MULTILINE)}
+
+
+def visible_size(size, hidden):
+    w, h = size[0] - hidden[0] - hidden[1], size[1] - hidden[2] - hidden[3]
+    return (w, h) if w > 0 and h > 0 else size
+
+
 def screen_sizes(ini, displays):
     """{display: (width, height, where from)} for every screen but the
     playfield: its role's monitor as Hyprland runs it (kiosk mode makes
-    every window fullscreen there), else that monitor's mode line in
-    hyprland.conf, else VPinballX.ini's own width and height when they're
+    every window fullscreen there, or as large as its visible area),
+    else that monitor's mode line in hyprland.conf, else VPinballX.ini's own width and height when they're
     real sizes (below VPX's 16384 "whole display" default). A screen
     with none of these is left to VPX, and logged."""
     workspaces, modes = hypr_conf()
     live = hyprctl_monitors()
+    areas = visible_areas()
     sizes = {}
     for display, _ in displays:
         if display == "playfield":
@@ -286,10 +305,10 @@ def screen_sizes(ini, displays):
             workspace = 2
         monitor = workspaces.get(workspace)
         if monitor and monitor in live:
-            sizes[display] = live[monitor] + ("%s (Hyprland)" % monitor,)
+            sizes[display] = visible_size(live[monitor], areas.get(monitor, (0, 0, 0, 0))) + ("%s (Hyprland)" % monitor,)
             continue
         if monitor and monitor in modes:
-            sizes[display] = modes[monitor] + ("%s (hyprland.conf)" % monitor,)
+            sizes[display] = visible_size(modes[monitor], areas.get(monitor, (0, 0, 0, 0))) + ("%s (hyprland.conf)" % monitor,)
             continue
         keys = DISPLAY_INI_SIZE.get(display)
         try:

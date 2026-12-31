@@ -122,6 +122,9 @@ label.option { cursor: pointer; }
 }
 .num-input:focus { outline: 1px solid var(--accent); outline-offset: -1px; }
 
+.margins { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.margins label { display: flex; flex-direction: column; gap: 4px; }
+
 .select {
   background: var(--bg);
   color: var(--text);

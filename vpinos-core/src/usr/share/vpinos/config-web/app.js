@@ -21,7 +21,7 @@ function h(tag, attrs, ...kids) {
 }
 
 let meta = null;
-let monitors = [];   // last /api/state fetch's monitor list: [{name,id,description,geometry,modes,mode,role,vpxDisplay}]
+let monitors = [];   // last /api/state fetch's monitor list: [{name,id,description,geometry,modes,mode,role,vpxDisplay,windowFit}]
 let audio = null;    // last /api/state fetch's sound devices: {devices: [{id,name,active,profiles}], error?}
 let draft = null;    // editable snapshot, exactly the /api/save body shape
 let lastSaved = null; // JSON string of draft right after a load/save, to detect unsaved edits
@@ -29,14 +29,16 @@ let identifying = false;
 let statusMsg = null; // {text, kind: "ok" | "err"}
 
 function draftFromState(state) {
-  const roles = {}, modes = {};
+  const roles = {}, modes = {}, windowFit = {};
   for (const m of state.monitors) {
     roles[m.name] = m.role || "";
     modes[m.name] = m.mode;
+    windowFit[m.name] = { mode: m.windowFit.mode, margins: [...m.windowFit.margins] };
   }
   return {
     roles,
     modes,
+    windowFit,
     tableRotation: state.tableRotation,
     vpinballMode: state.vpinballMode,
     cabinetAutofitMode: state.cabinetAutofitMode,
@@ -125,6 +127,32 @@ function tableRotationSection() {
       "Text console: Setup/Configuration > VPinOS > Console Rotation in the menu."),
     meta.tableRotationOptions.map((opt) =>
       optionRow(opt, draft.tableRotation, (v) => { draft.tableRotation = v; }, "tableRotation")));
+}
+
+// Backglass and DMD screens only; the Table's window always fills it.
+function windowSizeSection() {
+  const screens = monitors.filter((m) => meta.fitRoles.includes(draft.roles[m.name]));
+  if (!screens.length) return null;
+  return h("div", { class: "card section" },
+    h("div", { class: "section-title" }, "Window Size"),
+    h("p", { class: "muted", style: "margin:0 4px 10px;" },
+      "How Visual Pinball's and VPinFE's windows fill the Backglass and DMD screens. " +
+      "Applies the next time a table or VPinFE starts."),
+    screens.map((m) => {
+      const fit = draft.windowFit[m.name];
+      return [
+        h("div", { class: "sub" }, `${draft.roles[m.name]} (${m.name})`),
+        meta.fitOptions.map((opt) => optionRow(opt, fit.mode, (v) => { fit.mode = v; }, "windowFit-" + m.name)),
+        fit.mode !== "area" ? null : h("div", { class: "card-row field" },
+          h("div", { class: "text-col margins" }, meta.fitSides.map((side, i) => h("label", {},
+            h("span", { class: "muted small" }, `${side} (px)`),
+            h("input", {
+              type: "number", min: 0, class: "num-input", value: fit.margins[i],
+              oninput: (e) => { fit.margins[i] = e.target.value; },
+            })))),
+          h("button", { class: "show", type: "button", disabled: identifying, onclick: () => onShow(m.name) }, "SHOW")),
+      ].flat();
+    }).flat());
 }
 
 function modeSection() {
@@ -225,6 +253,7 @@ function render() {
     header(),
     monitorTable(),
     tableRotationSection(),
+    windowSizeSection(),
     modeSection(),
     renderingOptions(),
     cabinetExtras(),
@@ -239,10 +268,14 @@ function render() {
 async function onShow(name) {
   if (identifying) return;
   identifying = true;
+  statusMsg = null;
   render();
   let result;
   try {
-    result = await api.send("POST", "/api/show", { name });
+    result = await api.send("POST", "/api/show", {
+      name,
+      windowFit: meta.fitRoles.includes(draft.roles[name]) ? draft.windowFit[name] : null,
+    });
   } catch (e) {
     result = { error: String(e) };
   }

@@ -1,3 +1,18 @@
+vpinos-core (1.1.88) trixie; urgency=medium
+
+  * New: VPinOS Configuration > Window Size sets how windows fill the
+    Backglass and DMD screens, for each screen. Fullscreen is the default
+    and nothing changes until you pick another one.
+  * Visible area is for a screen partly hidden behind a mask or bezel:
+    enter how many pixels are hidden on each side, and Visual Pinball and
+    VPinFE only use the part you can see. SHOW lights that part up on the
+    screen. Capture Media records at that size too.
+  * Size from Visual Pinball's settings opens the backglass or DMD window
+    at the width and height in VPinballX.ini, or in a table's own .ini for
+    just that table, for a backglass in its original shape.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 31 Dec 2026 08:02:45 -0600
+
 vpinos-core (1.1.87) trixie; urgency=medium
 
   * The VPX Mini-Frontend no longer drops to OpenGL after about a dozen
