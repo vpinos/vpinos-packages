@@ -1,0 +1,424 @@
+#!/usr/bin/python3 -IB
+"""Testing > Test Builds: installs a test version of one package, such as a
+Visual Pinball branch someone should try, and goes back to the stable
+version afterwards. Which packages is up to the signed list: a new test
+never needs a new vpinos-core.
+
+The tests on offer are in one signed list, tests.json.asc on the "tests"
+release of github.com/vpinos/deb-repo, next to the .debs. It's signed with
+the VPinOS repo key and holds each .deb's SHA-256, so checking the list's
+signature covers the .debs too. It is deliberately not an apt source: a
+test can be taken down at any time without breaking Update VPinOS, and a
+test version can never reach someone who didn't pick it. An installed test
+is put on hold (apt-mark), so Update VPinOS leaves it alone until Back to
+stable. How to build and publish one: notes/test-builds.md.
+
+As the user:
+  vpinos-test-builds list                     the tests, as JSON (network)
+  vpinos-test-builds rows                     the classic menu's rows (network)
+  vpinos-test-builds show <id>                one test, for a terminal (network)
+  vpinos-test-builds package <id>             the package it replaces (network)
+  vpinos-test-builds active                   the installed tests, one line each
+  vpinos-test-builds save-settings <package>     before an install
+  vpinos-test-builds has-settings <package>      whether there's a saved copy
+  vpinos-test-builds restore-settings <package>  after going back to stable
+As root (sudo, see /etc/sudoers.d/vpinos-core; any arguments are allowed,
+so only a test in the signed list, and a package with a test installed, get
+through):
+  vpinos-test-builds install <id>
+  vpinos-test-builds leave <package>
+"""
+
+import datetime
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+BASE_URL = "https://github.com/vpinos/deb-repo/releases/download/tests"
+LIST_NAME = "tests.json.asc"
+KEYRING = "/etc/apt/keyrings/vpinos.asc"
+# /var/lib/vpinos-core: removed by vpinos-core's postrm on purge.
+STATE_DIR = "/var/lib/vpinos-core/test-builds"
+CACHE_DIR = "/var/cache/vpinos-test-builds"
+LOG = "/var/log/vpinos-menu.log"
+PREFDIR = "/usr/libexec/vpinos/vpinos-vpx-prefdir"
+
+# Never a test of the kernel, NVIDIA or vpinos-platform: their versions only
+# work as a set.
+REFUSED = re.compile(r"(linux-|nvidia|vpinos-(platform|kernel|nvidia)).*")
+PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
+
+MAX_LIST = 1024 * 1024
+MAX_DEB = 2 * 1024 ** 3
+ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\.deb")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+NETWORK_HINT = "is the network up? (Setup/Configuration > VPinOS > Network Settings)"
+
+
+class Problem(Exception):
+    """Something to tell the user; no traceback."""
+
+
+def log(message):
+    try:
+        with open(LOG, "a", encoding="utf-8") as handle:
+            now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+            handle.write(f"{now}: vpinos-test-builds: {message}\n")
+    except OSError:
+        pass
+
+
+def output(*cmd):
+    try:
+        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+    except OSError:
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def architecture():
+    return output("dpkg", "--print-architecture")
+
+
+def installed_version(package):
+    return output("dpkg-query", "-W", "-f=${Version}", package)
+
+
+# --- The signed list -------------------------------------------------------
+
+
+def download(url, limit, sink, digest=None):
+    request = urllib.request.Request(url, headers={"User-Agent": "vpinos-test-builds", "Cache-Control": "no-cache"})
+    size = 0
+    with urllib.request.urlopen(request, timeout=30) as response:
+        while chunk := response.read(1024 * 256):
+            size += len(chunk)
+            if size > limit:
+                raise Problem("The download is larger than expected. Nothing was installed.")
+            sink.write(chunk)
+            if digest:
+                digest.update(chunk)
+    return size
+
+
+def valid(test):
+    """One entry from the list, or False if this version of VPinOS can't
+    use it. The list is signed, so this catches mistakes, not attacks."""
+    try:
+        texts = [test[key] for key in ("id", "name", "description", "package", "version", "expires")]
+        if not all(isinstance(text, str) and text and text.isprintable() for text in texts):
+            return False
+        datetime.date.fromisoformat(test["expires"])
+        return bool(
+            ID.fullmatch(test["id"])
+            and PACKAGE.fullmatch(test["package"]) and not REFUSED.fullmatch(test["package"])
+            and "~dev." in test["version"]
+            and isinstance(test.get("source", ""), str) and test.get("source", "x").isprintable()
+            and test["debs"]
+            and all(FILE.fullmatch(deb["file"]) and SHA256.fullmatch(deb["sha256"]) for deb in test["debs"].values())
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def fetch_tests():
+    """The tests on offer, after checking the list's signature."""
+    with tempfile.TemporaryDirectory(prefix="vpinos-tests-") as tmp:
+        signed, plain = os.path.join(tmp, LIST_NAME), os.path.join(tmp, "tests.json")
+        try:
+            with open(signed, "wb") as handle:
+                download(f"{BASE_URL}/{LIST_NAME}", MAX_LIST, handle)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:  # no test was ever published
+                return []
+            raise Problem(f"Couldn't get the list of test builds (HTTP {error.code}).") from error
+        except OSError as error:
+            raise Problem(f"Couldn't get the list of test builds -- {NETWORK_HINT}") from error
+        check = subprocess.run(
+            ["sqv", "--keyring", KEYRING, "--output", plain, "--cleartext", signed],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=False)
+        if check.returncode != 0:
+            log(f"list signature check failed: {' '.join(check.stderr.split())}")
+            raise Problem("The list of test builds isn't signed by VPinOS. Nothing was installed.")
+        try:
+            with open(plain, encoding="utf-8") as handle:
+                tests = json.load(handle)["tests"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise Problem("The list of test builds can't be read.") from error
+    today = datetime.date.today().isoformat()
+    return [test for test in tests if valid(test) and test["expires"] >= today]
+
+
+def find_test(test_id):
+    for test in fetch_tests():
+        if test["id"] == test_id:
+            return test
+    raise Problem(f"The test build '{test_id}' isn't available any more.")
+
+
+# --- What's installed --------------------------------------------------------
+
+
+def active_tests():
+    """The installed tests. A state file whose version isn't the installed
+    one (someone ran apt by hand) doesn't count."""
+    found = []
+    for path in sorted(glob.glob(os.path.join(STATE_DIR, "*.json"))):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                test = json.load(handle)
+            if installed_version(test["package"]) == test["version"]:
+                found.append(test)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def active_test(package):
+    return next((test for test in active_tests() if test["package"] == package), None)
+
+
+def write_state(test):
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    path = os.path.join(STATE_DIR, f"{test['package']}.json")
+    with open(path + ".new", "w", encoding="utf-8") as handle:
+        json.dump(test, handle, indent=2)
+        handle.write("\n")
+    os.chmod(path + ".new", 0o644)
+    os.replace(path + ".new", path)
+
+
+# --- Settings (as the user) ----------------------------------------------------
+
+
+def settings_files(package):
+    """(folder, file names) of the settings a test build might change, for
+    the packages VPinOS knows them for."""
+    if package == "vpinball":
+        return output(PREFDIR), ["VPinballX.ini"]
+    return "", []
+
+
+def backup_dir(package):
+    return os.path.expanduser(f"~/.local/share/vpinos/test-builds/{package}")
+
+
+def copy_settings(source, target, names):
+    os.makedirs(target, exist_ok=True)
+    copied = []
+    for name in names:
+        if os.path.isfile(os.path.join(source, name)):
+            new = os.path.join(target, name + ".vpinos-new")
+            shutil.copy2(os.path.join(source, name), new)
+            os.replace(new, os.path.join(target, name))
+            copied.append(name)
+    return copied
+
+
+def save_settings(package):
+    """Only from a stable version: going from one test to the next keeps
+    the copy from before the first one."""
+    if active_test(package):
+        return
+    folder, names = settings_files(package)
+    if not names:
+        return
+    target = backup_dir(package)
+    shutil.rmtree(target, ignore_errors=True)
+    copied = copy_settings(folder, target, names)
+    if copied:
+        print(f"Saved your settings ({', '.join(copied)}).")
+
+
+def has_settings(package):
+    return any(os.path.isfile(os.path.join(backup_dir(package), name)) for name in settings_files(package)[1])
+
+
+def restore_settings(package):
+    folder, names = settings_files(package)
+    source = backup_dir(package)
+    if not has_settings(package):
+        raise Problem("There are no saved settings from before the test.")
+    # The test's own settings stay in from-test/, in case they're wanted.
+    copy_settings(folder, os.path.join(source, "from-test"), names)
+    print(f"Put back {', '.join(copy_settings(source, folder, names))}.")
+
+
+# --- Install and leave (as root) -------------------------------------------------
+
+
+def apt(*args):
+    sys.stdout.flush()
+    return subprocess.run(["apt-get", *args], env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
+                          check=False).returncode == 0
+
+
+def mark(action, package):
+    return subprocess.run(["apt-mark", action, package], stdout=subprocess.DEVNULL, check=False).returncode == 0
+
+
+def deb_field(path, field):
+    return output("dpkg-deb", "-f", path, field)
+
+
+def install(test_id):
+    test = find_test(test_id)
+    package = test["package"]
+    arch = architecture()
+    deb = test["debs"].get(arch) or test["debs"].get("all")
+    if not deb:
+        raise Problem(f"{test['name']} isn't available for {arch}.")
+    # Whether Back to stable reinstalls or removes the package.
+    before = active_test(package)
+    replaced = before.get("replaced", True) if before else bool(installed_version(package))
+    log(f"install {test_id} started ({package} {installed_version(package)} -> {test['version']})")
+
+    os.makedirs(CACHE_DIR, mode=0o755, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE_DIR) as tmp:
+        os.chmod(tmp, 0o755)  # apt reads the .deb as its own user, _apt
+        path = os.path.join(tmp, deb["file"])
+        print(f"Downloading {deb['file']}...", flush=True)
+        digest = hashlib.sha256()
+        try:
+            with open(path, "wb") as handle:
+                download(f"{BASE_URL}/{deb['file']}", MAX_DEB, handle, digest)
+        except urllib.error.HTTPError as error:
+            raise Problem(f"The download failed (HTTP {error.code}). Nothing was installed.") from error
+        except OSError as error:
+            raise Problem(f"The download failed ({error}). Nothing was installed.") from error
+        if digest.hexdigest() != deb["sha256"]:
+            raise Problem("The download is damaged (wrong checksum). Nothing was installed.")
+        if (deb_field(path, "Package"), deb_field(path, "Version")) != (package, test["version"]):
+            raise Problem("The download isn't the package the list names. Nothing was installed.")
+
+        print("Updating package lists...", flush=True)
+        if not apt("update"):
+            raise Problem(f"apt-get update failed -- {NETWORK_HINT} Nothing was installed.")
+        mark("unhold", package)
+        print(f"Installing {test['name']}...", flush=True)
+        if not apt("install", "-y", "--no-install-recommends", "--allow-downgrades", path):
+            if before:
+                mark("hold", package)
+            raise Problem("Install failed -- see the output above.")
+    # State first: without it there's no Back to stable in the menu.
+    write_state({**test, "replaced": replaced})
+    if not mark("hold", package):
+        print(f"Couldn't put {package} on hold: Update VPinOS may replace the test build.")
+    log(f"install {test_id} finished, {package} {installed_version(package)}")
+
+
+def stable_version(package):
+    """The newest version apt's sources offer; madison doesn't count the
+    installed one."""
+    for line in output("apt-cache", "madison", package).splitlines():
+        fields = [field.strip() for field in line.split("|")]
+        if len(fields) >= 2 and fields[0] == package and "~dev." not in fields[1]:
+            return fields[1]
+    return ""
+
+
+def leave(package):
+    was_active = active_test(package)
+    if not was_active:
+        raise Problem(f"There's no test build of {package} installed.")
+    print("Updating package lists...", flush=True)
+    log(f"leave {package} started ({installed_version(package)})")
+    if not apt("update"):
+        raise Problem(f"apt-get update failed -- {NETWORK_HINT} Nothing was changed.")
+    version = stable_version(package)
+    if not version and was_active.get("replaced"):
+        raise Problem(f"No stable {package} found in the package lists. Nothing was changed.")
+    mark("unhold", package)
+    if version and was_active.get("replaced"):
+        print(f"Installing {package} {version}...", flush=True)
+        done = apt("install", "-y", "--no-install-recommends", "--allow-downgrades", f"{package}={version}")
+    else:  # it wasn't installed before the test
+        print(f"Removing {package}...", flush=True)
+        done = apt("remove", "-y", package)
+    if not done:
+        mark("hold", package)
+        raise Problem("Going back failed -- see the output above. The test build is still installed.")
+    try:
+        os.remove(os.path.join(STATE_DIR, f"{package}.json"))
+    except FileNotFoundError:
+        pass
+    log(f"leave {package} finished, {installed_version(package)}")
+
+
+# --- Commands --------------------------------------------------------------------
+
+
+def show(test_id):
+    test = find_test(test_id)
+    print(test["name"])
+    print()
+    print(test["description"])
+    print()
+    installed = installed_version(test["package"]) or "(not installed)"
+    print(f"Replaces:  {test['package']} {installed}")
+    print(f"With:      {test['version']}")
+    print(f"Offered until: {test['expires']}")
+
+
+def rows():
+    """Installed tests stay listed (Back to stable) without a network."""
+    active = active_tests()
+    for test in active:
+        print(f"leave\t{test['package']}\t{test['name']}", flush=True)
+    for test in fetch_tests():
+        if test["version"] not in [other["version"] for other in active]:
+            print(f"install\t{test['id']}\t{test['name']}")
+
+
+def main(argv):
+    commands = {
+        "list": 0, "rows": 0, "active": 0, "show": 1, "package": 1, "install": 1,
+        "leave": 1, "save-settings": 1, "has-settings": 1, "restore-settings": 1,
+    }
+    if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]]:
+        print("usage: vpinos-test-builds list|rows|active|show <id>|package <id>|install <id>|leave <package>|"
+              "save-settings <package>|has-settings <package>|restore-settings <package>", file=sys.stderr)
+        return 2
+    command, argument = argv[0], (argv[1:] or [""])[0]
+    if command in ("show", "package", "install") and not ID.fullmatch(argument):
+        raise Problem("That isn't a test build's id.")
+    if command in ("leave", "save-settings", "has-settings", "restore-settings") and not PACKAGE.fullmatch(argument):
+        raise Problem("That isn't a package name.")
+    if command in ("install", "leave") and os.geteuid() != 0:
+        raise Problem(f"{command} needs root.")
+    if command == "list":
+        json.dump(fetch_tests(), sys.stdout)
+        print()
+    elif command == "rows":
+        rows()
+    elif command == "active":
+        for test in active_tests():
+            print(f"{test['package']}\t{test['name']}")
+    elif command == "package":
+        print(find_test(argument)["package"])
+    elif command == "has-settings":
+        return 0 if has_settings(argument) else 1
+    else:
+        {"show": show, "install": install, "leave": leave,
+         "save-settings": save_settings, "restore-settings": restore_settings}[command](argument)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Problem as problem:
+        log(str(problem))
+        print(problem, file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        sys.exit(130)

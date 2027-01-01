@@ -1,3 +1,17 @@
+vpinos-core (1.1.90) trixie; urgency=medium
+
+  * New: Testing > Test Builds offers test versions of programs, such as a
+    Visual Pinball with a change that isn't released yet. Each one says
+    what it changes and what to try. Nothing is installed unless you pick
+    it, and the list is checked against VPinOS's own signature.
+  * Update VPinOS leaves an installed test build alone and says so, and
+    the main menu shows its name. Back to stable on the same screen
+    installs the normal version again. For Visual Pinball it can also put
+    back VPinballX.ini from before the test.
+  * On the live USB, SSH Password Authentication on Testing is now 5.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 31 Dec 2026 19:27:35 -0600
+
 vpinos-core (1.1.89) trixie; urgency=medium
 
   * New: Tools > VPMU App opens the app that comes with the VPMUnleashed

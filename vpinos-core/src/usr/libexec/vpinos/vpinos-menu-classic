@@ -537,6 +537,48 @@ setup_vpinos_submenu() {
     done
 }
 
+# Testing > Test Builds: the installed tests (Back to
+# stable), then the tests on offer. vpinos-test-builds rows gives
+# "leave|install <package|id> <name>" lines, tab-separated.
+test_builds_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "    Testing > Test Builds"
+        echo "=============================="
+        echo "Getting the list..."
+        rows=$(/usr/libexec/vpinos/vpinos-test-builds rows)
+        n=0
+        while IFS="$(printf '\t')" read -r op what name; do
+            [ -n "$op" ] || continue
+            n=$((n + 1))
+            case "$op" in
+                leave) echo "$n) Back to stable (installed: $name)" ;;
+                *) echo "$n) Install: $name" ;;
+            esac
+        done <<ROWS
+$rows
+ROWS
+        [ "$n" = 0 ] && echo "No test builds right now."
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            q|Q) return ;;
+            [1-9])
+                row=$(printf '%s\n' "$rows" | sed -n "${choice}p")
+                if [ -n "$row" ]; then
+                    clear
+                    action_test_build "$(printf '%s' "$row" | cut -f1)" "$(printf '%s' "$row" | cut -f2)"
+                else
+                    invalid
+                fi
+                ;;
+            *) invalid ;;
+        esac
+    done
+}
+
 setup_vpx_submenu() {
     while true; do
         clear
@@ -795,13 +837,14 @@ testing_submenu() {
         echo "1) VPX Tables"
         echo "2) Sound"
         echo "3) Monitor Test"
+        echo "4) Test Builds"
         if ! is_installed; then
             if [ -e /etc/ssh/sshd_config.d/99-vpinos-live-testing.conf ]; then
                 sshacur=on
             else
                 sshacur=off
             fi
-            echo "4) SSH Password Authentication: $sshacur"
+            echo "5) SSH Password Authentication: $sshacur"
         fi
         echo "q) Back"
         echo "=============================="
@@ -810,7 +853,8 @@ testing_submenu() {
             1) testing_vpx_tables_submenu ;;
             2) testing_sound_submenu ;;
             3) action_monitor_test ;;
-            4) if is_installed; then invalid; else ssh_password_auth_submenu; fi ;;
+            4) test_builds_submenu ;;
+            5) if is_installed; then invalid; else ssh_password_auth_submenu; fi ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -1183,6 +1227,11 @@ while true; do
     echo "=============================="
     if ! is_installed; then
         live_settings_note
+    fi
+    tests=$(/usr/libexec/vpinos/vpinos-test-builds active 2>/dev/null | cut -f2)
+    if [ -n "$tests" ]; then
+        echo "Test build installed: $tests"
+        echo
     fi
     echo "1) Setup/Configuration"
     echo "2) Frontends"

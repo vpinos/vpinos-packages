@@ -492,6 +492,75 @@ action_vpx_plugin() {
     pause
 }
 
+# Testing > Test Builds (notes/test-builds.md): a test
+# version of one package, and back. apt runs as root through
+# vpinos-test-builds, straight in this tty so its output stays visible;
+# the settings are saved and put back as the user.
+#
+#   test-build install <id>
+#   test-build leave <package>
+action_test_build() {
+    op=$1
+    what=$2
+    tool=/usr/libexec/vpinos/vpinos-test-builds
+    log "selected testing/test-builds $op $what"
+    case "$op" in
+        install)
+            package=$("$tool" package "$what") || { pause; return; }
+            text=$("$tool" show "$what") || { pause; return; }
+            printf '%s\n' "$text" | fold -s -w 76
+            echo
+            echo "This is a test version and may not work properly. Update VPinOS leaves it"
+            echo "alone until you pick Back to stable here."
+            if ! is_installed; then
+                echo "Live USB: it will be lost on reboot."
+            fi
+            echo
+            printf "Install it now? [y/N]: "
+            ;;
+        leave)
+            package=$what
+            echo "Installs the newest stable version again (needs internet), and Update"
+            echo "VPinOS keeps it up to date from then on. Something that wasn't installed"
+            echo "before the test is removed."
+            echo
+            printf "Go back to stable? [y/N]: "
+            ;;
+        *) echo "usage: test-build install <id> | leave <package>" >&2; return 2 ;;
+    esac
+    read -r confirm
+    case "$confirm" in
+        y|Y) ;;
+        *) log "test-build $op $what cancelled"; return ;;
+    esac
+    if [ "$op" = install ] && ! "$tool" save-settings "$package"; then
+        echo "Couldn't save your settings, so nothing was installed."
+        pause
+        return
+    fi
+    sudo "$tool" "$op" "$what"
+    rc=$?
+    log "vpinos-test-builds $op $what exited $rc"
+    if [ "$rc" = 0 ]; then
+        echo
+        if [ "$op" = install ]; then
+            echo "The test build is installed."
+        else
+            echo "The test build is gone."
+            if "$tool" has-settings "$package"; then
+                echo
+                printf "Put your settings from before the test back too? [y/N]: "
+                read -r confirm
+                case "$confirm" in
+                    y|Y) "$tool" restore-settings "$package" ;;
+                esac
+            fi
+        fi
+    fi
+    echo
+    pause
+}
+
 # Rotates the text console for a portrait-mounted Table screen (fbcon's
 # numbering: 0 normal, 3 90 Left, 1 90 Right). Separate from
 # vpinos-config's Table Screen Rotation, which only rotates what

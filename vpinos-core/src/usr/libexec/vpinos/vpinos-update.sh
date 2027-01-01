@@ -55,6 +55,15 @@ for round in 1 2; do
     }
 done
 
+# A test build (Testing > Test Builds) is on hold, so
+# the upgrade above skipped it.
+tests=$(/usr/libexec/vpinos/vpinos-test-builds active 2>/dev/null | cut -f2) || tests=""
+if [ -n "$tests" ]; then
+    echo
+    echo "Not updated, because a test build is installed: $tests"
+    echo "Testing > Test Builds > Back to stable ends the test."
+fi
+
 log "update finished, vpinos-core $(dpkg-query -W -f='${Version}' vpinos-core 2>/dev/null)"
 echo
 echo "Update finished."

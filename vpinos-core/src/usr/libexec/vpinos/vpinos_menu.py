@@ -516,6 +516,26 @@ def boot_mode_label() -> str:
     return mode
 
 
+TEST_BUILDS = "/usr/libexec/vpinos/vpinos-test-builds"
+TEST_BUILDS_STATE = "/var/lib/vpinos-core/test-builds"
+
+
+def active_tests() -> dict[str, dict]:
+    """The installed test builds (vpinos-test-builds), by package. Read
+    here rather than through the tool: the main menu asks every time it
+    shows. The same rule as the tool's active_tests: a state file counts
+    only while its version is the installed one."""
+    found = {}
+    for path in sorted(glob.glob(os.path.join(TEST_BUILDS_STATE, "*.json"))):
+        try:
+            test = json.loads(read(path))
+            if output("dpkg-query", "-W", "-f=${Version}", test["package"]) == test["version"]:
+                found[test["package"]] = test
+        except (ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
 def version() -> str:
     """vpinos-core's version is the VPinOS version (it moves with every
     update); os-release's VERSION_ID only names the ISO the system was
@@ -958,7 +978,7 @@ class MainScreen(MenuScreen):
                  help="VPinOS, VPX (VR included) and VPinFE settings."),
             Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
             Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool, PuP Layer Editor, the Pinscape and PinOne tools, the volume, and the VPMU App."),
-            Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
+            Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out, and test versions of its programs."),
             last,
         ]
         # Only with custom entries that aren't on Frontends or Tools.
@@ -983,7 +1003,12 @@ class MainScreen(MenuScreen):
             self.app.run_action_in_terminal(("install",))
 
     def info(self) -> str:
-        """On a live session, whether its settings survive a reboot."""
+        """Any installed test build and, on a live session, whether its
+        settings survive a reboot."""
+        lines = [f"Test build installed: {test['name']}" for test in active_tests().values()]
+        return "\n".join(lines + [note for note in [self.live_note()] if note])
+
+    def live_note(self) -> str:
         if is_installed():
             return ""
         state, message = persistence()
@@ -1542,6 +1567,78 @@ class VpxPluginScreen(MenuScreen):
         return items + [SEPARATOR, Item("q", "Back", self.action_back, help="Back to VPX Addon Plugins.")]
 
 
+class TestBuildsScreen(MenuScreen):
+    """Testing > Test Builds: the tests on offer, and
+    any installed one that's no longer offered (notes/test-builds.md)."""
+
+    title_text = "Test Builds"
+
+    def __init__(self, path: tuple[str, ...], tests: list[dict], problem: str) -> None:
+        self.tests = tests
+        self.problem = problem
+        super().__init__(path)
+
+    def info(self) -> str:
+        if self.problem:
+            return self.problem
+        return "" if self.items_shown() else "No test builds right now."
+
+    def items_shown(self) -> list[dict]:
+        active = list(active_tests().values())
+        offered = [test["version"] for test in self.tests]
+        return [test for test in active if test["version"] not in offered] + self.tests
+
+    def items(self) -> list[Optional[Item]]:
+        active = [test["version"] for test in active_tests().values()]
+        items: list[Optional[Item]] = []
+        for n, test in enumerate(self.items_shown(), 1):
+            items.append(Item(str(n) if n <= 9 else "", test["name"], self.test_screen(test),
+                              value="installed" if test["version"] in active else "",
+                              help=test["description"], id=f"test:{test['version']}"))
+        return items + [SEPARATOR, self.back_item()]
+
+    def test_screen(self, test: dict) -> Callable[[], None]:
+        return lambda: self.app.push_screen(TestBuildScreen(self.path, test))
+
+
+class TestBuildScreen(MenuScreen):
+    """One test build: what it is, and Install or Back to stable, each run
+    in the terminal (action test-build, which asks first)."""
+
+    def __init__(self, path: tuple[str, ...], test: dict) -> None:
+        self.title_text = test["name"]
+        self.test = test
+        super().__init__(path)
+
+    def active(self) -> Optional[dict]:
+        return active_tests().get(self.test["package"])
+
+    def info(self) -> str:
+        active = self.active()
+        lines = [self.test["description"], f"Version: {self.test['version']}"]
+        if self.test.get("source"):
+            lines.append(self.test["source"])
+        if active and active["version"] == self.test["version"]:
+            lines.append("Installed. Update VPinOS leaves it alone until you go back to stable.")
+        else:
+            lines.append(f"Available until {self.test['expires']}.")
+            if active:
+                lines.append(f"Installing it replaces the test build {active['name']}.")
+            if not is_installed():
+                lines.append("Live USB: an install is lost on reboot.")
+        return "\n".join(lines)
+
+    def items(self) -> list[Optional[Item]]:
+        active = self.active()
+        if active and active["version"] == self.test["version"]:
+            item = Item("1", "Back to stable", self.terminal("test-build", "leave", self.test["package"]),
+                        help="Install the stable version again (needs internet).")
+        else:
+            item = Item("1", "Install", self.terminal("test-build", "install", self.test["id"]),
+                        help="Install this test version in place of the one you have (needs internet).")
+        return [item, SEPARATOR, Item("q", "Back", self.action_back, help="Back to Test Builds.")]
+
+
 class SshPasswordAuthScreen(ChoiceScreen):
     title_text = "SSH Password Authentication"
     setter = "set-ssh-password-auth"
@@ -1581,13 +1678,39 @@ class TestingScreen(MenuScreen):
                  help="Speaker Test and Rattle Test, on one sound output."),
             Item("3", "Monitor Test", self.terminal("monitor-test"),
                  help="Show a test pattern on every screen, with its role, connector and mode."),
+            Item("4", "Test Builds", self.test_builds,
+                 value=", ".join(test["name"] for test in active_tests().values()),
+                 help="Try a test version of a program, and go back to stable (needs internet)."),
         ]
         if not is_installed():
             items += [
-                Item("4", "SSH Password Authentication", self.open(SshPasswordAuthScreen),
+                Item("5", "SSH Password Authentication", self.open(SshPasswordAuthScreen),
                      value=ssh_password_auth(), help="Allow SSH logins with a password while testing."),
             ]
         return items + [SEPARATOR, self.back_item()]
+
+    def test_builds(self) -> None:
+        self.app.run_worker(self.open_test_builds(), exclusive=True)
+
+    async def open_test_builds(self) -> None:
+        """Gets the list first: it's on the network. Without one, the
+        screen still opens for Back to stable when a test is installed."""
+        await self.app.push_screen(BusyScreen("Getting the list of test builds…"))
+        tests: list[dict] = []
+        problem = ""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                TEST_BUILDS, "list", stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            out, err = await proc.communicate()
+            if proc.returncode:
+                problem = " ".join(err.decode(errors="replace").split()) or "Couldn't get the list of test builds."
+            else:
+                tests = json.loads(out)
+        except (OSError, ValueError) as e:
+            problem = f"Couldn't get the list of test builds: {e}"
+        self.app.pop_screen()
+        self.app.push_screen(TestBuildsScreen(self.path, tests, problem))
 
 
 class TestingSoundScreen(MenuScreen):

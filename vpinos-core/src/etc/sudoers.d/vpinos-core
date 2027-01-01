@@ -130,6 +130,13 @@
 # vpx-plugin-* packages the catalog names.
 %sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-vpx-plugin-setup.sh
 
+# vpinos-menu's Testing > Test Builds, installing a test version of a package
+# and going back to the stable one. Arguments are allowed (the operation, and
+# the test's id or the package), but the script only installs a test from the
+# list signed with the VPinOS repo key, the key apt trusts anyway, and only
+# takes back a package that has a test installed.
+%sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-test-builds
+
 # vpinos-menu's Testing > VPX Tables > SSF Speaker Test option, when the table isn't
 # installed yet -- same as VPX Editor's rule above: scoped to this one
 # dedicated script, which only ever installs the vpx-ssf-test-table
