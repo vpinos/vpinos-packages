@@ -922,15 +922,14 @@ tools_submenu() {
         echo "1) System"
         echo "2) VPX"
         echo "3) DOF"
-        echo "4) Volume"
         vstate=$(/usr/libexec/vpinos/vpinos-vpx-plugins state vpmu)
         if [ "$vstate" = installed ]; then
             vstate=""
         else
             vstate=" ($vstate)"
         fi
-        echo "5) VPMU App$vstate"
-        custom_rows 6 list tools
+        echo "4) VPMU App$vstate"
+        custom_rows 5 list tools
         echo "q) Back"
         echo "=============================="
         choose
@@ -938,11 +937,10 @@ tools_submenu() {
             1) tools_system_submenu ;;
             2) tools_vpx_submenu ;;
             3) tools_dof_submenu ;;
-            4) action_volume ;;
-            5) action_vpmu_app ;;
+            4) action_vpmu_app ;;
             q|Q) return ;;
             *)
-                if cid=$(custom_id_at "$choice" 6); then
+                if cid=$(custom_id_at "$choice" 5); then
                     action_custom "$cid"
                 else
                     invalid
@@ -991,9 +989,10 @@ tools_system_submenu() {
         echo "=============================="
         echo "1) System Info (Debug)"
         echo "2) Monitor Adjustments (DDC/CI)"
+        echo "3) Volume"
         if [ "$(persistence_state)" = saving ]; then
             saved=1
-            echo "3) Reset Saved Settings"
+            echo "4) Reset Saved Settings"
         else
             saved=0
         fi
@@ -1003,7 +1002,8 @@ tools_system_submenu() {
         case "$choice" in
             1) action_sysinfo ;;
             2) action_monitor_settings ;;
-            3)
+            3) action_volume ;;
+            4)
                 if [ "$saved" = 0 ]; then
                     invalid
                 elif confirm "Clear all saved settings on this USB stick and reboot?"; then

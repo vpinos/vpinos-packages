@@ -1,3 +1,11 @@
+vpinos-core (1.1.91) trixie; urgency=medium
+
+  * Volume moved from Tools to Tools > System, as number 3. On a live USB
+    that saves its settings, Reset Saved Settings is now 4 there.
+  * VPMU App is now 4 on Tools, and your own entries on Tools start at 5.
+
+ -- Superhac <superhac007@gmail.com>  Fri, 01 Jan 2027 15:15:27 -0600
+
 vpinos-core (1.1.90) trixie; urgency=medium
 
   * New: Testing > Test Builds offers test versions of programs, such as a
