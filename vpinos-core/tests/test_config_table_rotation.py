@@ -1,5 +1,5 @@
-"""Tests for vpinos-config's Table Screen Rotation sync: VPX's and VPinFE's
-own playfield rotation follow the screen rotation (core 1.1.57). No GPU or
+"""Tests for vpinos-config's rotation sync: VPX's and VPinFE's own
+playfield rotation follow the Table screen's rotation (core 1.1.57). No GPU or
 Hyprland needed.
 
     cd vpinos-core && PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests
@@ -85,6 +85,14 @@ class TableRotationSync(unittest.TestCase):
         self.assertEqual(self.cfg.sync_app_rotation(0, 0), [])
         self.assertEqual(self.vpx_rotation(), "90")
         self.assertEqual(self.playfield()["rotation"], "90")
+
+    def test_half_turn_is_landscape(self):
+        # 180° leaves their own rotation alone, and after a quarter turn
+        # hands back what keeps the picture as it was.
+        value = self.cfg.app_rotation_value
+        self.assertEqual([value(2, 0), value(0, 2), value(2, 2)], [None, None, None])
+        self.assertEqual([value(1, 2), value(3, 2)], ["0", "0"])
+        self.assertEqual([value(2, 1), value(2, 3)], ["90", "270"])
 
     def test_seeded_vpinfe_ini_before_first_start(self):
         self.write(self.cfg.VPINFE_INI_PATH, VPINFE_INI)

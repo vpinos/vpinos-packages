@@ -1,3 +1,19 @@
+vpinos-core (1.1.93) trixie; urgency=medium
+
+  * VPinOS Configuration: every monitor has its own ROTATION (Off, 90°
+    Left, 180°, 90° Right), for a backglass mounted upside down, for
+    example. It applies to every program. It replaces Table Screen
+    Rotation, and a rotation you already set for the Table is kept.
+  * If Visual Pinball was already turning the picture on a Backglass or
+    DMD screen you rotate there, Save sets Visual Pinball's own rotation
+    of it back to 0, so it isn't turned twice.
+  * Window Size moved into each monitor's card. The hidden pixels of a
+    Visible area follow the screen when you change its rotation.
+  * The text menu isn't turned by this: that's still Console Rotation in
+    Setup/Configuration > VPinOS.
+
+ -- Superhac <superhac007@gmail.com>  Sat, 02 Jan 2027 06:51:45 -0600
+
 vpinos-core (1.1.92) trixie; urgency=medium
 
   * The VPX Mini-Frontend no longer gets the extra memory room added in

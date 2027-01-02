@@ -21,7 +21,7 @@ function h(tag, attrs, ...kids) {
 }
 
 let meta = null;
-let monitors = [];   // last /api/state fetch's monitor list: [{name,id,description,geometry,modes,mode,role,vpxDisplay,windowFit}]
+let monitors = [];   // last /api/state fetch's monitor list: [{name,id,description,geometry,modes,mode,rotation,role,vpxDisplay,windowFit}]
 let audio = null;    // last /api/state fetch's sound devices: {devices: [{id,name,active,profiles}], error?}
 let draft = null;    // editable snapshot, exactly the /api/save body shape
 let lastSaved = null; // JSON string of draft right after a load/save, to detect unsaved edits
@@ -29,17 +29,18 @@ let identifying = false;
 let statusMsg = null; // {text, kind: "ok" | "err"}
 
 function draftFromState(state) {
-  const roles = {}, modes = {}, windowFit = {};
+  const roles = {}, modes = {}, rotations = {}, windowFit = {};
   for (const m of state.monitors) {
     roles[m.name] = m.role || "";
     modes[m.name] = m.mode;
+    rotations[m.name] = m.rotation;
     windowFit[m.name] = { mode: m.windowFit.mode, margins: [...m.windowFit.margins] };
   }
   return {
     roles,
     modes,
+    rotations,
     windowFit,
-    tableRotation: state.tableRotation,
     vpinballMode: state.vpinballMode,
     cabinetAutofitMode: state.cabinetAutofitMode,
     screenFields: { ...state.screenFields },
@@ -96,6 +97,16 @@ function monitorRow(m) {
     onchange: (e) => { draft.modes[m.name] = e.target.value; render(); },
   }, ["preferred", ...m.modes].map((mode) => h("option", { value: mode, selected: draft.modes[m.name] === mode },
     mode === "preferred" ? "Preferred" : mode.replace("@", " @ ") + " Hz")));
+  const rotationSelect = h("select", {
+    class: "select mode-select", title: "Turns this screen for every program",
+    onchange: (e) => {
+      const fit = draft.windowFit[m.name], rotation = Number(e.target.value);
+      fit.margins = turnMargins(fit.margins, draft.rotations[m.name], rotation);
+      draft.rotations[m.name] = rotation;
+      render();
+    },
+  }, meta.rotationOptions.map((opt) =>
+    h("option", { value: opt.value, selected: draft.rotations[m.name] === opt.value }, opt.name)));
   return h("div", { class: "row card-row" },
     h("div", { class: "col monitor" },
       h("div", { class: "mon-name" }, m.name, h("span", { class: "muted small" }, ` (ID ${m.id})`)),
@@ -105,7 +116,9 @@ function monitorRow(m) {
     h("div", { class: "col show" },
       h("button", { class: "show", type: "button", disabled: identifying, onclick: () => onShow(m.name) }, "SHOW")),
     h("div", { class: "col role" }, roleOpts),
-    h("div", { class: "col rate" }, modeSelect));
+    h("div", { class: "col rate" }, modeSelect),
+    h("div", { class: "col rotation" }, rotationSelect),
+    windowSizeRow(m));
 }
 
 function monitorTable() {
@@ -114,45 +127,56 @@ function monitorTable() {
       h("div", { class: "col monitor" }, "MONITOR"),
       h("div", { class: "col show" }, "IDENTIFY"),
       h("div", { class: "col role" }, "ROLE"),
-      h("div", { class: "col rate" }, "MODE")),
-    monitors.map(monitorRow));
+      h("div", { class: "col rate" }, "MODE"),
+      h("div", { class: "col rotation" }, "ROTATION")),
+    monitors.map(monitorRow),
+    rotationNote());
 }
 
-function tableRotationSection() {
-  return h("div", { class: "card section" },
-    h("div", { class: "section-title" }, "Table Screen Rotation"),
-    h("p", { class: "muted", style: "margin:0 4px 10px;" },
-      "Portrait mode for the monitor assigned the Table role. Applies to every program, " +
-      "Visual Pinball and VPinFE included: Save sets their own playfield rotation to 0 to match. " +
-      "Text console: Setup/Configuration > VPinOS > Console Rotation in the menu."),
-    meta.tableRotationOptions.map((opt) =>
-      optionRow(opt, draft.tableRotation, (v) => { draft.tableRotation = v; }, "tableRotation")));
+function rotationNote() {
+  return h("p", { class: "muted small rotation-note" },
+    "ROTATION turns a screen for every program, for a monitor mounted sideways or upside down. " +
+    "If Visual Pinball or VPinFE was already turning that picture itself, Save sets that back to 0. " +
+    "90° Left is the usual choice for the Table screen of a cabinet; with Off or 180° they keep " +
+    "turning the playfield themselves. The text menu is separate: " +
+    "Setup/Configuration > VPinOS > Console Rotation. " +
+    "ROTATION applies on Save, WINDOW SIZE the next time a table or VPinFE starts.");
 }
 
-// Backglass and DMD screens only; the Table's window always fills it.
-function windowSizeSection() {
-  const screens = monitors.filter((m) => meta.fitRoles.includes(draft.roles[m.name]));
-  if (!screens.length) return null;
-  return h("div", { class: "card section" },
-    h("div", { class: "section-title" }, "Window Size"),
-    h("p", { class: "muted", style: "margin:0 4px 10px;" },
-      "How Visual Pinball's and VPinFE's windows fill the Backglass and DMD screens. " +
-      "Applies the next time a table or VPinFE starts."),
-    screens.map((m) => {
-      const fit = draft.windowFit[m.name];
-      return [
-        h("div", { class: "sub" }, `${draft.roles[m.name]} (${m.name})`),
-        meta.fitOptions.map((opt) => optionRow(opt, fit.mode, (v) => { fit.mode = v; }, "windowFit-" + m.name)),
-        fit.mode !== "area" ? null : h("div", { class: "card-row field" },
-          h("div", { class: "text-col margins" }, meta.fitSides.map((side, i) => h("label", {},
-            h("span", { class: "muted small" }, `${side} (px)`),
-            h("input", {
-              type: "number", min: 0, class: "num-input", value: fit.margins[i],
-              oninput: (e) => { fit.margins[i] = e.target.value; },
-            })))),
-          h("button", { class: "show", type: "button", disabled: identifying, onclick: () => onShow(m.name) }, "SHOW")),
-      ].flat();
-    }).flat());
+// Hidden pixels [left, right, top, bottom] for the same part of the panel
+// after its rotation changes (vpinos-config's turn_margins).
+function turnMargins(margins, before, after) {
+  for (let i = (after - before + 4) % 4; i > 0; i--) {
+    const [left, right, top, bottom] = margins;
+    margins = [bottom, top, left, right];
+  }
+  return margins;
+}
+
+// The second line of a monitor's card: how Visual Pinball's and VPinFE's
+// windows fill it. Backglass and DMD screens only; the Table's window
+// always fills its screen, and a screen without a role has no window.
+function windowSizeRow(m) {
+  const role = draft.roles[m.name], fit = draft.windowFit[m.name];
+  const usable = meta.fitRoles.includes(role);
+  const mode = usable ? fit.mode : "full";
+  const text = usable ? meta.fitOptions.find((opt) => opt.value === mode).description
+    : role ? "The playfield always fills the Table screen."
+    : `Needs the ${meta.fitRoles.join(" or ")} role.`;
+  return h("div", { class: "fit-row" },
+    h("div", { class: "fit-label muted" }, "WINDOW SIZE"),
+    h("select", {
+      class: "select fit-select", disabled: !usable,
+      onchange: (e) => { fit.mode = e.target.value; render(); },
+    }, meta.fitOptions.map((opt) => h("option", { value: opt.value, selected: mode === opt.value }, opt.name))),
+    h("div", { class: "fit-text" },
+      h("p", { class: "muted small" }, text),
+      mode !== "area" ? null : h("div", { class: "margins" }, meta.fitSides.map((side, i) => h("label", {},
+        h("span", { class: "muted small" }, `${side} (px)`),
+        h("input", {
+          type: "number", min: 0, class: "num-input", value: fit.margins[i],
+          oninput: (e) => { fit.margins[i] = e.target.value; },
+        }))))));
 }
 
 function modeSection() {
@@ -252,8 +276,6 @@ function render() {
   root.replaceChildren(...[
     header(),
     monitorTable(),
-    tableRotationSection(),
-    windowSizeSection(),
     modeSection(),
     renderingOptions(),
     cabinetExtras(),
@@ -275,6 +297,7 @@ async function onShow(name) {
     result = await api.send("POST", "/api/show", {
       name,
       windowFit: meta.fitRoles.includes(draft.roles[name]) ? draft.windowFit[name] : null,
+      rotation: draft.rotations[name],
     });
   } catch (e) {
     result = { error: String(e) };

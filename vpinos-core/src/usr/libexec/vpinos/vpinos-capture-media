@@ -191,6 +191,8 @@ def table_roots(ini):
 # --- Screen sizes -------------------------------------------------------------
 
 HYPR_CONF = "/etc/vpinos/hyprland.conf"
+# The turned monitors' lines, applied over HYPR_CONF's by vpinos-launch.
+ROTATION_CONF = "/etc/vpinos/table-rotation.conf"
 # vpinos-config's roles: the workspace each screen's window goes to
 # (hyprland.conf's windowrules), on the monitor its
 # vpinos-workspace-monitors block assigns to that workspace.
@@ -240,13 +242,19 @@ def hyprctl_monitors():
 def hypr_conf():
     """({workspace: monitor name}, {monitor name: (width, height)}) from
     the lines vpinos-config writes into hyprland.conf: `workspace = N,
-    monitor:NAME` and `monitor = NAME, WxH@R, ...`."""
+    monitor:NAME` and `monitor = NAME, WxH@R, ...`, and the turned
+    monitors' lines in ROTATION_CONF, which win."""
     workspaces, modes = {}, {}
     try:
         with open(HYPR_CONF, errors="replace") as f:
             lines = f.readlines()
     except OSError:
         return workspaces, modes
+    try:
+        with open(ROTATION_CONF, errors="replace") as f:
+            lines += f.readlines()
+    except OSError:
+        pass
     for line in lines:
         m = re.match(r"\s*workspace\s*=\s*(\d+)\s*,\s*monitor:([^\s,]+)", line)
         if m:

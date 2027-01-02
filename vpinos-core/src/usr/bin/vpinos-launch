@@ -232,10 +232,11 @@ find_hypr_instance() {
     return 1
 }
 
-# Table Screen Rotation (portrait mode, set in vpinos-config): applies
-# the Table monitor's rotated `monitor = ...` line from
+# Screen rotation (the ROTATION column in vpinos-config): applies the
+# turned monitors' `monitor = ...` lines from
 # /etc/vpinos/table-rotation.conf to this Hyprland session, via hyprctl,
-# before the client starts. Every client, VPinball and VPinFE included
+# before the client starts. One line per turned monitor; only the Table's
+# until core 1.1.92, hence the file's name. Every client, VPinball and VPinFE included
 # (core 1.1.57): they see an ordinary portrait screen and don't rotate
 # anything themselves -- vpinos-config's Save sets VPX's
 # ViewCabRotation and VPinFE's playfield rotation to 0 to match. Before
@@ -246,18 +247,18 @@ find_hypr_instance() {
 # launch_client(), a sibling of the `exec Hyprland` below, so it has to
 # find Hyprland's IPC socket itself (same as vpinos-config's
 # ensure_instance_signature()).
-apply_table_rotation() {
+apply_rotations() {
     rotation_conf=/etc/vpinos/table-rotation.conf
     lines=$(sed -n 's/^[[:space:]]*monitor[[:space:]]*=[[:space:]]*//p' "$rotation_conf" 2>/dev/null | tr -d ' ')
     [ -n "$lines" ] || return 0
     HYPRLAND_INSTANCE_SIGNATURE=$(find_hypr_instance) || {
-        echo "$(date -Is): vpinos-launch: timed out waiting for Hyprland's IPC socket -- Table Screen Rotation not applied" >>"$log_file"
+        echo "$(date -Is): vpinos-launch: timed out waiting for Hyprland's IPC socket -- screen rotation not applied" >>"$log_file"
         return 0
     }
     export HYPRLAND_INSTANCE_SIGNATURE
     echo "$lines" | while read -r value; do
         if hyprctl keyword monitor "$value" >/dev/null 2>&1; then
-            echo "$(date -Is): vpinos-launch: Table Screen Rotation applied: monitor=$value" >>"$log_file"
+            echo "$(date -Is): vpinos-launch: screen rotation applied: monitor=$value" >>"$log_file"
         else
             echo "$(date -Is): vpinos-launch: hyprctl keyword monitor $value failed" >>"$log_file"
         fi
@@ -404,7 +405,7 @@ launch_client() {
         display_label="WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
     fi
 
-    apply_table_rotation
+    apply_rotations
     case "$client_name" in
         x11 | windowed) maximize_first_window & ;;
     esac

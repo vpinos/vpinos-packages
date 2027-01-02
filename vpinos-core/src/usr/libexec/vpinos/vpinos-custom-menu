@@ -29,7 +29,7 @@
 #             synced first, rotation left to VPX (for a VPX build or
 #             VPX wrapper)
 #   kiosk     vpinos-launch custom-<id> COMMAND: fullscreen, with the
-#             Table Screen Rotation applied
+#             saved screen rotations applied
 #   windowed  vpinos-launch windowed COMMAND: a floating window
 #   x11       vpinos-launch x11 COMMAND: windowed, under Xwayland
 #

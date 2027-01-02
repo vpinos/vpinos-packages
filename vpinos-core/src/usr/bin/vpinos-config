@@ -97,44 +97,35 @@ MODE_END_MARKER = "# END vpinos-monitor-modes"
 # not user-configurable, just which role goes on which workspace.
 ROLE_WORKSPACE = {"Table": 1, "Backglass": 2, "DMD": 3}
 
-# OS-level portrait mode for the Table monitor only, for every session,
-# VPinball and VPinFE included (core 1.1.57; before that those two were
-# left unrotated to turn the playfield themselves -- see vpinos-launch's
-# apply_table_rotation() for what that broke). Save writes the Table
-# monitor's rotated `monitor = ...` line to TABLE_ROTATION_CONF, and
-# vpinos-launch applies it (`hyprctl keyword monitor`) before starting
-# any client. It is still not a `transform` on hyprland.conf's mode
+# OS-level rotation per monitor (the ROTATION column), for every session,
+# VPinball and VPinFE included. Save writes one rotated `monitor = ...`
+# line per turned monitor to ROTATION_CONF, and vpinos-launch applies them
+# (`hyprctl keyword monitor`) before starting any client. Until core
+# 1.1.92 only the Table could be turned, hence the file's name; the format
+# is the same. It is still not a `transform` on hyprland.conf's mode
 # lines: this tool reads the monitors' native, unrotated modes from a
-# session where hyprland.conf alone is in force, and 1.1.5 cabinets with
-# a transform there get it moved by the next Save (see state()). Save
-# also turns VPX's and VPinFE's own playfield rotation to 0, so they
-# don't rotate an already-portrait screen again (sync_app_rotation).
-# Every other monitor always stays unrotated. Values follow
-# wl_output_transform (1 = 90° counter-clockwise, 3 = 270°
-# counter-clockwise, i.e. 90° clockwise).
-# Value, display name, description.
-TABLE_ROTATION_OPTIONS = [
-    (0, "Off (Landscape)",
-        "No OS rotation. Visual Pinball and VPinFE rotate the playfield themselves "
-        "(VPX: each table's own cabinet rotation, unless ViewCabRotation is set)."),
-    (1, "90° Left",
-        "Rotates the Table screen 90° counter-clockwise for every program. The usual choice "
-        "for a cabinet."),
-    (3, "90° Right",
-        "Rotates the Table screen 90° clockwise for every program, for a screen mounted the "
-        "other way round."),
-]
-TABLE_ROTATION_CONF = "/etc/vpinos/table-rotation.conf"
-TABLE_ROTATION_HEADER = (
-    "# Written by vpinos-config's Save (Table Screen Rotation) -- don't edit by hand.\n"
+# session where hyprland.conf alone is in force. A transform found there
+# anyway (1.1.5 saved it there, or the user added a line by hand) is
+# what the column shows until the first Save (saved_rotation).
+# A quarter turn of the Table also sets VPX's and VPinFE's own playfield
+# rotation to 0, so they don't rotate an already-portrait screen again
+# (sync_app_rotation), and a turned Backglass or DMD screen sets VPX's own
+# rotation of that window to 0 (clear_vpx_window_rotations). Values follow
+# wl_output_transform: 1 = the picture turned 90° counter-clockwise on the
+# panel, 3 = 90° clockwise.
+# Value, display name.
+ROTATION_OPTIONS = [(0, "Off"), (1, "90° Left"), (2, "180°"), (3, "90° Right")]
+ROTATION_CONF = "/etc/vpinos/table-rotation.conf"
+ROTATION_HEADER = (
+    "# Written by vpinos-config's Save (ROTATION) -- don't edit by hand.\n"
     "# vpinos-launch applies these lines (hyprctl keyword monitor) to every session,\n"
-    "# Visual Pinball and VPinFE included. No monitor line means no rotation.\n"
+    "# Visual Pinball and VPinFE included. No line for a monitor means no rotation.\n"
 )
-# Turning the rotation back Off hands the playfield rotation back to VPX
-# and VPinFE: the same quarter turn the screen had, in their degrees.
-# Transform 1 (90° Left, the usual cabinet) matches VPX's usual cabinet
-# rotation of 270 -- the same direction most tables carry in their own
-# cabinet view.
+# Turning a quarter turn of the Table back to landscape hands the
+# playfield rotation back to VPX and VPinFE: the turn the picture had, in
+# their degrees. Transform 1 (90° Left, the usual cabinet) matches VPX's
+# usual cabinet rotation of 270 -- the same direction most tables carry in
+# their own cabinet view.
 APP_ROTATION_FOR_TRANSFORM = {1: "270", 3: "90"}
 # The one-time move (postinst, core 1.1.57) of cabinets whose VPX and
 # VPinFE still rotate themselves: `vpinos-config --sync-table-rotation`.
@@ -336,12 +327,13 @@ def switch_to(monitor_name, workspace_id):
     hyprctl("dispatch", "workspace", str(workspace_id))
 
 
-def show_visible_area(mon, margins, seconds, on_done):
+def show_visible_area(mon, size, margins, seconds, on_done):
     # SHOW for a screen set to Visible area: the part that's left, lit up
     # in white, so its edges can be lined up with the mask. OSC 11/10 set
-    # foot's own background and text color, padding included.
+    # foot's own background and text color, padding included. size: the
+    # whole screen's as it's turned now (rotated_size).
     left, right, top, bottom = margins
-    width, height = mon["width"] - left - right, mon["height"] - top - bottom
+    width, height = size[0] - left - right, size[1] - top - bottom
     switch_to(mon["name"], 900 + mon["id"])
     body = (
         "printf '\\033]11;#ffffff\\007\\033]10;#000000\\007\\033[2J\\033[H\\n"
@@ -670,8 +662,9 @@ def ini_value_in_section(content, section, key):
 
 def save_vpx_window_sizes(role_to_monitor, fits, sizes):
     # Windows left to VPX start out filling their screen: a width/height
-    # VPX has no real value for becomes the screen's. Sizes the user set
-    # are kept.
+    # VPX has no real value for becomes the screen's, and so does the whole
+    # screen's size from before it was turned to or from portrait. Sizes
+    # the user set are kept.
     with open(VPX_INI_PATH) as f:
         content = f.read()
     new_content = content
@@ -682,7 +675,8 @@ def save_vpx_window_sizes(role_to_monitor, fits, sizes):
         for window in fit_windows(role, role_to_monitor):
             section, *keys = VPX_WINDOW_SIZE[window]
             values = [ini_value_in_section(new_content, section, key) for key in keys]
-            if all(v.isdigit() and 0 < int(v) < VPX_SIZE_UNSET for v in values):
+            turned = values == [str(v) for v in reversed(sizes[monitor])]
+            if not turned and all(v.isdigit() and 0 < int(v) < VPX_SIZE_UNSET for v in values):
                 continue
             for key, size in zip(keys, sizes[monitor]):
                 new_content = set_ini_value_in_section(new_content, section, key, size)
@@ -741,10 +735,9 @@ def current_mode_of(mon):
 
 def parse_existing_modes():
     # Same idea as parse_existing_roles(): pre-fill each monitor's
-    # mode and rotation choice from whatever's already saved, so
+    # mode choice from whatever's already saved, so
     # reopening this tool doesn't reset a prior choice back to "whatever's
-    # current". Returns {name: {"mode": "WxH@rate" or PREFERRED_RATE,
-    # "transform": int}}.
+    # current". Returns {name: {"mode": "WxH@rate" or PREFERRED_RATE}}.
     try:
         with open(HYPRLAND_CONF) as f:
             content = f.read()
@@ -759,10 +752,8 @@ def parse_existing_modes():
     for line in body.splitlines():
         m = re.match(r"\s*monitor\s*=\s*([^\s,]+)\s*,\s*(?:(\d+)x(\d+)@([\d.]+)|preferred)\s*,", line)
         if m:
-            t = re.search(r",\s*transform\s*,\s*(\d+)", line)
             result[m.group(1)] = {
                 "mode": format_mode(m.group(2), m.group(3), m.group(4)) if m.group(2) else PREFERRED_RATE,
-                "transform": int(t.group(1)) if t else 0,
             }
     return result
 
@@ -812,7 +803,7 @@ def build_monitor_mode_lines(monitors, chosen_modes):
     # overlap bug either -- Hyprland just recomputes a wider auto-laid-
     # out desktop from these new, larger footprints.
     #
-    # Never a `transform` here -- see TABLE_ROTATION_OPTIONS.
+    # Never a `transform` here -- see ROTATION_OPTIONS.
     #
     # A monitor set to PREFERRED_RATE gets `preferred` in place of
     # WxH@rate: same auto position and scale 1, but Hyprland picks the
@@ -824,12 +815,12 @@ def build_monitor_mode_lines(monitors, chosen_modes):
     return lines
 
 
-# ---- table rotation (see TABLE_ROTATION_OPTIONS) ----------------------------
-def read_table_rotation_lines():
-    # The `monitor = ...` values in TABLE_ROTATION_CONF (normally zero or
-    # one), without the `monitor =` prefix.
+# ---- rotation per monitor (see ROTATION_OPTIONS) -----------------------------
+def read_rotation_lines():
+    # The `monitor = ...` values in ROTATION_CONF, without the
+    # `monitor =` prefix.
     try:
-        with open(TABLE_ROTATION_CONF) as f:
+        with open(ROTATION_CONF) as f:
             content = f.read()
     except OSError:
         return []
@@ -839,43 +830,91 @@ def read_table_rotation_lines():
     ]
 
 
-def parse_table_rotation():
-    for value in read_table_rotation_lines():
+def parse_rotations():
+    # {monitor: transform} for the monitors ROTATION_CONF has a line for.
+    rotations = {}
+    for value in read_rotation_lines():
         t = re.search(r",\s*transform\s*,\s*(\d+)", value)
         if t:
-            return int(t.group(1))
-    return 0
+            rotations[value.split(",")[0].strip()] = int(t.group(1))
+    return rotations
 
 
-def save_table_rotation(mode_line, transform):
-    # mode_line: the Table monitor's line from build_monitor_mode_lines()
-    # (so it carries the same resolution/refresh rate), or None. Width
-    # and height stay the panel's native mode -- hyprctl reports them
-    # unrotated, and Hyprland swaps them itself once the transform applies.
-    content = TABLE_ROTATION_HEADER
-    if mode_line and transform:
-        content += f"{mode_line}, transform, {transform}\n"
-    with open(TABLE_ROTATION_CONF, "w") as f:
-        f.write(content)
+def saved_rotation(mon, rotations):
+    # How `mon` is turned now: its ROTATION_CONF line, else the transform
+    # hyprland.conf itself gives it (main() reads the monitors before the
+    # rotations are applied). A mirrored one (4-7) isn't offered: Off.
+    transform = rotations.get(mon["name"], mon.get("transform", 0) or 0)
+    return transform if transform in dict(ROTATION_OPTIONS) else 0
 
 
-def apply_table_rotation():
-    # Same thing vpinos-launch does before starting a non-VPinball/VPinFE
-    # client -- needed again here after Save's `hyprctl reload`, which
-    # puts hyprland.conf's own unrotated mode lines back.
-    for value in read_table_rotation_lines():
+def save_rotations(monitors, chosen_modes, rotations):
+    # Each line carries the same mode as the monitor's hyprland.conf line.
+    # Width and height stay the panel's native ones -- hyprctl reports
+    # them unrotated, and Hyprland swaps them itself once the transform
+    # applies. A monitor hyprland.conf turns by itself gets a line for Off
+    # too, or a line added there by hand would keep turning it.
+    turned = [mon for mon in monitors if rotations.get(mon["name"]) or mon.get("transform")]
+    lines = [f"{line}, transform, {rotations.get(mon['name'], 0)}\n"
+             for mon, line in zip(turned, build_monitor_mode_lines(turned, chosen_modes))]
+    with open(ROTATION_CONF, "w") as f:
+        f.write(ROTATION_HEADER + "".join(lines))
+
+
+def apply_rotations():
+    # Same thing vpinos-launch does before starting a client -- needed
+    # again here after Save's `hyprctl reload`, which puts hyprland.conf's
+    # own unrotated mode lines back.
+    for value in read_rotation_lines():
         hyprctl("keyword", "monitor", value.replace(" ", ""))
+
+
+def rotated_size(width, height, transform):
+    # A screen's size as the viewer sees it, and as Hyprland lays windows
+    # out on it.
+    return (height, width) if transform % 2 else (width, height)
+
+
+def turn_margins(margins, before, after):
+    # [left, right, top, bottom] as the viewer sees them with the screen
+    # turned `before`, for the same part of the panel turned `after`. The
+    # page does the same when ROTATION changes (app.js, turnMargins).
+    for _ in range((after - before) % 4):
+        left, right, top, bottom = margins
+        margins = [bottom, top, left, right]
+    return list(margins)
+
+
+def clear_vpx_window_rotations(role_to_monitor, rotations):
+    # VPX can turn its Backglass and Score View windows itself. On a
+    # screen turned here that would be a second turn, so it's set to 0. A
+    # screen that isn't turned here keeps VPX's own setting.
+    with open(VPX_INI_PATH) as f:
+        content = f.read()
+    new_content = content
+    for role in FIT_ROLES:
+        if not rotations.get(role_to_monitor.get(role)):
+            continue
+        for window in fit_windows(role, role_to_monitor):
+            section = VPX_WINDOW_SIZE[window][0]
+            key = f"{section}Rotation"
+            if ini_value_in_section(new_content, section, key) not in ("", "0"):
+                new_content = set_ini_value_in_section(new_content, section, key, 0)
+    if new_content != content:
+        with open(VPX_INI_PATH, "w") as f:
+            f.write(new_content)
 
 
 def app_rotation_value(transform, previous):
     # The playfield rotation VPX and VPinFE should have, as a string of
-    # degrees, or None to leave theirs alone. Rotated: "0", the screen is
-    # already portrait. Turned back Off: the quarter turn the screen had
-    # (APP_ROTATION_FOR_TRANSFORM), so they take the rotating over again.
-    # Off before and after: None -- their own settings are the user's.
-    if transform:
+    # degrees, or None to leave theirs alone. Table a quarter turn: "0",
+    # the screen is already portrait. Landscape again (Off or 180°) after
+    # a quarter turn: what keeps the picture as it was
+    # (APP_ROTATION_FOR_TRANSFORM, half a turn on for 180°). Landscape
+    # before and after: None -- their own settings are the user's.
+    if transform % 2:
         return "0"
-    return APP_ROTATION_FOR_TRANSFORM.get(previous)
+    return APP_ROTATION_FOR_TRANSFORM.get((previous - transform) % 4) if previous % 2 else None
 
 
 def sync_vpx_rotation(value):
@@ -1029,7 +1068,7 @@ def set_ini_value_in_section(content, section, key, value):
 # `description`, so it comes from `wayland-info -i output` (wayland-utils),
 # picked the way SDL 3.4 does (see vpx_sdl_display_name). Ported from
 # VPXConfig (vpxconfig/system.py), which did the same for its display
-# dropdowns. The position is part of the id, and Table Screen Rotation
+# dropdowns. The position is part of the id, and ROTATION
 # changes the Table monitor's logical size (so every monitor auto-placed
 # after it moves): Save reads the ids only after the rotation is applied,
 # the layout VPinball itself starts in (vpinos-launch applies the same
@@ -1587,9 +1626,7 @@ class App:
         # source of truth) instead of duplicating it in app.js.
         return {
             "roles": list(ROLE_WORKSPACE.keys()),
-            "tableRotationOptions": [
-                {"value": v, "name": n, "description": d} for v, n, d in TABLE_ROTATION_OPTIONS
-            ],
+            "rotationOptions": [{"value": v, "name": n} for v, n in ROTATION_OPTIONS],
             "fitRoles": list(FIT_ROLES),
             "fitOptions": [{"value": v, "name": n, "description": d} for v, n, d in FIT_OPTIONS],
             "fitSides": FIT_SIDES,
@@ -1618,6 +1655,7 @@ class App:
         existing_roles = parse_existing_roles()
         existing_modes = parse_existing_modes()
         existing_fits = parse_window_fit()
+        rotations = parse_rotations()
         # The id VPinball knows each monitor by in this layout (shown,
         # so it can be checked against VPinballX.log); blank if
         # wayland-info can't be read.
@@ -1640,22 +1678,14 @@ class App:
                     "geometry": geometry_of(mon),
                     "modes": available_modes,
                     "mode": default_mode,
+                    "rotation": saved_rotation(mon, rotations),
                     "role": existing_roles.get(mon["name"], ""),
                     "vpxDisplay": vpx_ids.get(mon["name"], ""),
                     "windowFit": existing_fits.get(mon["name"], {"mode": "full", "margins": [0, 0, 0, 0]}),
                 }
             )
-        # Falls back to a `transform` on the Table monitor's hyprland.conf
-        # mode line -- where vpinos-core 1.1.5 saved it, before it moved to
-        # TABLE_ROTATION_CONF. The next Save moves it over (and drops it
-        # from hyprland.conf, where it wrongly rotated VPinball/VPinFE).
-        table = next((name for name, role in existing_roles.items() if role == "Table"), None)
-        table_rotation = parse_table_rotation()
-        if not table_rotation and table:
-            table_rotation = existing_modes.get(table, {}).get("transform", 0)
         return {
             "monitors": monitors,
-            "tableRotation": table_rotation,
             "vpinballMode": parse_existing_vpinball_mode(),
             "cabinetAutofitMode": parse_existing_cabinet_autofit_mode(),
             "screenFields": {key: parse_existing_screen_field(key) for key, _, _ in SCREEN_DIMENSION_FIELDS},
@@ -1673,14 +1703,18 @@ class App:
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             return {"devices": [], "device": None, "profile": None, "error": str(exc)}
 
-    def show(self, name, window_fit=None):
-        # window_fit: the page's (unsaved) window size choice, to preview
-        # a visible area before saving it.
+    def show(self, name, window_fit=None, rotation=None):
+        # window_fit, rotation: the page's (unsaved) choices, to preview a
+        # visible area before saving it. Its margins are for the screen
+        # turned `rotation`; the preview opens on it as it's turned now.
         mon = next((m for m in self.monitors if m["name"] == name), None)
         if not mon:
             return {"error": f"unknown monitor {name!r}"}
+        now = saved_rotation(mon, parse_rotations())
+        if rotation not in dict(ROTATION_OPTIONS):
+            rotation = now
         try:
-            fit = check_window_fit(window_fit, mon["width"], mon["height"])
+            fit = check_window_fit(window_fit, *rotated_size(mon["width"], mon["height"], rotation))
         except ValueError as exc:
             return {"error": f"ERROR: {name}: {exc}."}
         with self.lock:
@@ -1696,7 +1730,8 @@ class App:
             threading.Timer(seconds, self._return_from_show).start()
 
         if fit["mode"] == "area":
-            show_visible_area(mon, fit["margins"], IDENT_SECONDS, on_done)
+            show_visible_area(mon, rotated_size(mon["width"], mon["height"], now),
+                              turn_margins(fit["margins"], rotation, now), IDENT_SECONDS, on_done)
         else:
             show_monitor(mon, IDENT_SECONDS, on_done)
         return {"seconds": IDENT_SECONDS}
@@ -1724,12 +1759,13 @@ class App:
         if conflicts:
             return {"error": f"ERROR: {', '.join(sorted(conflicts))} assigned to more than one monitor."}
 
-        # Portrait mode only ever rotates the Table monitor.
-        table_rotation = body.get("tableRotation") or 0
-        if table_rotation not in {v for v, _, _ in TABLE_ROTATION_OPTIONS}:
-            return {"error": f"ERROR: invalid Table rotation {table_rotation!r}."}
-        if table_rotation and "Table" not in role_to_monitor:
-            return {"error": "ERROR: Table Screen Rotation needs a monitor assigned the Table role."}
+        # Any monitor can be turned, with or without a role.
+        rotations = {}
+        for mon in self.monitors:
+            rotation = (body.get("rotations") or {}).get(mon["name"]) or 0
+            if rotation not in dict(ROTATION_OPTIONS):
+                return {"error": f"ERROR: invalid rotation {rotation!r} for {mon['name']}."}
+            rotations[mon["name"]] = rotation
 
         # Every detected monitor, not just role-assigned ones (see
         # MODE_BEGIN_MARKER's own comment).
@@ -1750,7 +1786,8 @@ class App:
             if not mon:
                 continue
             m = re.match(r"(\d+)x(\d+)@", chosen_modes[mon["name"]])
-            sizes[mon["name"]] = (int(m[1]), int(m[2])) if m else (mon["width"], mon["height"])
+            size = (int(m[1]), int(m[2])) if m else (mon["width"], mon["height"])
+            sizes[mon["name"]] = rotated_size(*size, rotations[mon["name"]])
             try:
                 fits[mon["name"]] = check_window_fit(fits_by_monitor.get(mon["name"]), *sizes[mon["name"]])
             except ValueError as exc:
@@ -1759,7 +1796,8 @@ class App:
         lines = build_workspace_lines(role_to_monitor)
         # Read before the block is rewritten: save_vpinball_settings
         # turns ScoreView off only when a DMD screen was just removed.
-        previous_roles = set(parse_existing_roles().values())
+        existing_roles = parse_existing_roles()
+        previous_roles = set(existing_roles.values())
         try:
             save_workspace_lines(lines)
             save_vpinfe_window_rules()
@@ -1781,21 +1819,20 @@ class App:
         except RuntimeError as exc:
             return {"error": f"ERROR: {exc}"}
 
-        table_mon = next((m for m in self.monitors if m["name"] == role_to_monitor.get("Table")), None)
-        table_line = build_monitor_mode_lines([table_mon], chosen_modes)[0] if table_mon else None
         # What VPX and VPinFE were set up for until now (sync_app_rotation).
-        previous_rotation = parse_table_rotation()
+        previous_table = next((name for name, role in existing_roles.items() if role == "Table"), None)
+        previous_rotation = parse_rotations().get(previous_table, 0)
         try:
-            save_table_rotation(table_line, table_rotation)
+            save_rotations(self.monitors, chosen_modes, rotations)
         except OSError as exc:
-            return {"error": f"Saved hyprland.conf, but ERROR saving {TABLE_ROTATION_CONF}: {exc}"}
+            return {"error": f"Saved hyprland.conf, but ERROR saving {ROTATION_CONF}: {exc}"}
 
         # Before anything below can fail: Hyprland already reloaded
         # hyprland.conf on its own when it changed, which dropped the
-        # Table Screen Rotation, so an early error return must not skip
+        # rotations, so an early error return must not skip
         # putting it back.
         reloaded, reload_detail = hyprctl_result("reload")
-        apply_table_rotation()
+        apply_rotations()
 
         try:
             save_vpinball_settings(
@@ -1809,11 +1846,12 @@ class App:
                 previous_roles=previous_roles,
             )
             save_vpx_window_sizes(role_to_monitor, fits, sizes)
+            clear_vpx_window_rotations(role_to_monitor, rotations)
         except (OSError, RuntimeError) as exc:
             return {"error": f"Saved hyprland.conf, but ERROR saving VPinballX.ini: {exc}"}
 
         try:
-            sync_app_rotation(table_rotation, previous_rotation)
+            sync_app_rotation(rotations.get(role_to_monitor.get("Table"), 0), previous_rotation)
         except (OSError, RuntimeError, ValueError) as exc:
             return {"error": f"Saved hyprland.conf and VPinballX.ini, but ERROR setting "
                              f"Visual Pinball's and VPinFE's playfield rotation: {exc}"}
@@ -1839,8 +1877,8 @@ class App:
 
         # Once more at the end: Hyprland's own reload for the
         # hyprland.conf writes above can land after the early re-apply
-        # and drop the rotation again. Applying it twice is harmless.
-        apply_table_rotation()
+        # and drop the rotations again. Applying it twice is harmless.
+        apply_rotations()
 
         # Last, in the layout VPinball will start in: after the rotation
         # is back (see VPX_DISPLAY_KEY). A failure here doesn't undo the
@@ -1906,7 +1944,7 @@ def make_handler(app, allowed_hosts, shutdown=None):
                 return
             if self.path == "/api/show":
                 body = self._body()
-                result = app.show(body.get("name", ""), body.get("windowFit"))
+                result = app.show(body.get("name", ""), body.get("windowFit"), body.get("rotation"))
                 return self._send(400 if "error" in result else 200, result)
             if self.path == "/api/save":
                 result = app.save(self._body())
@@ -2042,7 +2080,7 @@ def main():
     # even when this tool's default screen is covered or tiny).
     parser.add_argument("--monitor", default="")
     # No window, no Hyprland: sets VPX's and VPinFE's playfield rotation
-    # to 0 when the saved Table Screen Rotation turns the screen. The
+    # to 0 when the saved rotation turns the Table to portrait. The
     # postinst runs it once, as `vpinos`, on cabinets set up before core
     # 1.1.57, whose VPX and VPinFE still rotate the playfield themselves
     # and would otherwise turn an already-portrait screen a second time.
@@ -2066,14 +2104,16 @@ def main():
         return
 
     if args.sync_table_rotation:
-        transform = parse_table_rotation()
+        rotations = parse_rotations()
+        transform = next((rotations.get(name, 0) for name, role in parse_existing_roles().items()
+                          if role == "Table"), 0)
         try:
             written = sync_app_rotation(transform, 0)
         except (OSError, RuntimeError, ValueError) as exc:
             print(f"vpinos-config: ERROR setting the playfield rotation: {exc}", file=sys.stderr)
             sys.exit(1)
         if written:
-            print(f"vpinos-config: Table Screen Rotation {transform}: playfield rotation 0 in "
+            print(f"vpinos-config: Table screen rotation {transform}: playfield rotation 0 in "
                   f"{', '.join(written)}")
         return
 
@@ -2103,12 +2143,12 @@ def main():
             file=sys.stderr,
         )
         sys.exit(1)
-    # The reload also drops the Table Screen Rotation vpinos-launch
+    # The reload also drops the rotations vpinos-launch
     # applied just before starting this tool -- put it back, or this
     # tool always opens unrotated (a real report: rotated right after
     # Save, unrotated again on the next launch). After get_monitors(),
     # so the mode lines Save writes come from the unrotated outputs.
-    apply_table_rotation()
+    apply_rotations()
 
     if not monitors:
         print("hyprctl reported zero monitors.", file=sys.stderr)

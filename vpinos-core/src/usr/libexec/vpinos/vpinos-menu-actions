@@ -327,7 +327,7 @@ action_network() {
 # the table's medias/ folder. $1: missing (only what a table doesn't
 # have yet) or all (everything again; the menus ask first). The whole
 # batch is one Hyprland session: the script is vpinos-launch's
-# "vpinball" client (plugins synced, kiosk mode, Table Screen Rotation
+# "vpinball" client (plugins synced, kiosk mode, screen rotation
 # left to VPX) and starts VPX itself, once per table and kind.
 action_capture_media() {
     mode=${1:-missing}
@@ -563,7 +563,7 @@ action_test_build() {
 
 # Rotates the text console for a portrait-mounted Table screen (fbcon's
 # numbering: 0 normal, 3 90 Left, 1 90 Right). Separate from
-# vpinos-config's Table Screen Rotation, which only rotates what
+# vpinos-config's screen ROTATION, which only rotates what
 # Hyprland shows. fbcon applies at once (sudo'd helper, see
 # /etc/sudoers.d/vpinos-core) and on every boot after
 # (vpinos-console-rotation.service); kmscon on its restart. On a live
