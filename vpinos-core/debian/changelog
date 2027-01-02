@@ -1,3 +1,12 @@
+vpinos-core (1.1.92) trixie; urgency=medium
+
+  * The VPX Mini-Frontend no longer gets the extra memory room added in
+    1.1.87 (GLIBC_TUNABLES). Visual Pinball 10.9.0-7653 fixes the cause:
+    it keeps the graphics driver loaded between tables. Update VPinOS
+    installs that version too.
+
+ -- Superhac <superhac007@gmail.com>  Fri, 01 Jan 2027 18:35:19 -0600
+
 vpinos-core (1.1.91) trixie; urgency=medium
 
   * Volume moved from Tools to Tools > System, as number 3. On a live USB
